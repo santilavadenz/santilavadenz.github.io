@@ -1226,6 +1226,7 @@ const onSiteDomReady = callback => {
         let activeScrollBehavior = null;
         let activeNavigationReveal = null;
         let scrollRequestId = 0;
+        let navigationInFlight = false;
 
         const restoreActiveScrollBehavior = () => {
             if (!activeScrollBehavior) return;
@@ -1242,6 +1243,7 @@ const onSiteDomReady = callback => {
         };
 
         const cancelSectionScroll = () => {
+            navigationInFlight = false;
             scrollRequestId += 1;
             if (activeScrollFrame !== null) {
                 window.cancelAnimationFrame(activeScrollFrame);
@@ -1272,7 +1274,6 @@ const onSiteDomReady = callback => {
             '#sobre-mi': 'story',
             '#contacto': 'contact'
         }[href] || null);
-        let navigationTransitionFrame = 0;
         let navigationTransitionTimer = 0;
 
         const setNavigationState = theme => {
@@ -1291,7 +1292,6 @@ const onSiteDomReady = callback => {
             setNavigationState(theme);
             if (!navigationTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
-            window.cancelAnimationFrame(navigationTransitionFrame);
             window.clearTimeout(navigationTransitionTimer);
             navigationTransition.classList.remove('is-active');
             navigationTransition.dataset.theme = theme;
@@ -1300,13 +1300,14 @@ const onSiteDomReady = callback => {
             } else {
                 delete navigationTransition.dataset.mobileMenuMotion;
             }
-            navigationTransitionFrame = window.requestAnimationFrame(() => {
-                navigationTransition.classList.add('is-active');
-                navigationTransitionTimer = window.setTimeout(() => {
-                    navigationTransition.classList.remove('is-active');
-                    delete navigationTransition.dataset.mobileMenuMotion;
-                }, fromMobileMenu && window.matchMedia('(max-width: 767.98px)').matches ? 460 : 620);
-            });
+            // Commit the new destination before starting its animation, even
+            // when two navigation links are pressed in quick succession.
+            void navigationTransition.offsetWidth;
+            navigationTransition.classList.add('is-active');
+            navigationTransitionTimer = window.setTimeout(() => {
+                navigationTransition.classList.remove('is-active');
+                delete navigationTransition.dataset.mobileMenuMotion;
+            }, fromMobileMenu && window.matchMedia('(max-width: 767.98px)').matches ? 460 : 620);
         };
 
         navigationLinks.forEach(link => {
@@ -1324,6 +1325,7 @@ const onSiteDomReady = callback => {
             .filter(item => item.element);
         if ('IntersectionObserver' in window && navigationSections.length) {
             const refreshNavigationState = () => {
+                if (navigationInFlight) return;
                 const focusY = window.innerHeight * 0.43;
                 const closestSection = navigationSections.reduce((nearest, item) => {
                     const rect = item.element.getBoundingClientRect();
@@ -1350,6 +1352,15 @@ const onSiteDomReady = callback => {
                 : null;
             const target = storeStartTarget || requestedTarget;
             if (!target) return;
+            navigationInFlight = true;
+            const destinationTheme = navigationThemeForHref(href);
+            setNavigationState(destinationTheme);
+            if (navigationTransition && destinationTheme && navigationTransition.dataset.theme !== destinationTheme) {
+                window.clearTimeout(navigationTransitionTimer);
+                navigationTransition.classList.remove('is-active');
+                delete navigationTransition.dataset.mobileMenuMotion;
+                navigationTransition.dataset.theme = destinationTheme;
+            }
 
             const mobileViewport = window.matchMedia('(max-width: 767.98px)').matches;
             const revealSource = storeStartTarget ? document.getElementById('store-heading') : target;
@@ -1404,6 +1415,7 @@ const onSiteDomReady = callback => {
 
             if (duration === 0 || Math.abs(distance) < 1) {
                 window.scrollTo(0, destination);
+                navigationInFlight = false;
                 if (originalScrollBehavior) {
                     root.style.setProperty('scroll-behavior', originalScrollBehavior, originalScrollBehaviorPriority);
                 } else {
@@ -1437,6 +1449,7 @@ const onSiteDomReady = callback => {
                 } else {
                     window.scrollTo(0, destination);
                     activeScrollFrame = null;
+                    navigationInFlight = false;
                     restoreActiveScrollBehavior();
                     if (activeNavigationReveal) {
                         activeNavigationReveal.classList.remove('mobile-navigation-target');
@@ -2193,6 +2206,105 @@ const onSiteDomReady = callback => {
     let progressRowIndex = -1;
     let progressRowDuration = '';
     let artworkSwap;
+    const preparedArtwork = new Map();
+    const audioCache = new Map();
+    const audioPrefetchRetryAfter = new Map();
+    let audioPrefetch = null;
+    let audioPrefetchTimer = 0;
+
+    // Decode cover art ahead of a switch. Never leave the previous cover
+    // behind while a new image is being decoded.
+    function prepareArtwork(trackIndex) {
+        const track = TRACKS[trackIndex];
+        const url = track.artWebp || track.art;
+        if (preparedArtwork.has(url)) return preparedArtwork.get(url).ready;
+        const image = new Image();
+        image.decoding = 'async';
+        image.fetchPriority = trackIndex === index ? 'auto' : 'low';
+        const entry = { image, decoded: false, ready: null };
+        preparedArtwork.set(url, entry);
+        entry.ready = new Promise(resolve => {
+            image.onload = () => resolve(true);
+            image.onerror = () => resolve(false);
+            image.src = url;
+        }).then(async loaded => {
+            if (!loaded) return false;
+            if (image.decode) {
+                try { await image.decode(); } catch { /* onload is the fallback */ }
+            }
+            entry.decoded = true;
+            if ((TRACKS[index].artWebp || TRACKS[index].art) === url) {
+                view.style.setProperty('--np-cover-bg', `url("${url}")`);
+            }
+            return true;
+        });
+        return entry.ready;
+    }
+
+    function syncArtworkBackground() {
+        const track = TRACKS[index];
+        const url = track.artWebp || track.art;
+        if (preparedArtwork.get(url)?.decoded) {
+            view.style.setProperty('--np-cover-bg', `url("${url}")`);
+        } else {
+            view.style.setProperty('--np-cover-bg', 'none');
+            prepareArtwork(index);
+        }
+    }
+
+    function cancelAudioPrefetch() {
+        window.clearTimeout(audioPrefetchTimer);
+        audioPrefetchTimer = 0;
+        if (audioPrefetch) audioPrefetch.controller.abort();
+        audioPrefetch = null;
+    }
+
+    // Prepare one upcoming original file only after playback is established.
+    // The Blob URL is reused on selection, preserving the original audio bytes.
+    function scheduleNextAudio() {
+        if (audioPrefetchTimer || audioPrefetch || audio.paused || TRACKS.length < 2) return;
+        const connection = navigator.connection;
+        if (navigator.onLine === false || connection?.saveData || /(^|-)2g$|^3g$/.test(connection?.effectiveType || '')) return;
+        const next = (index + 1) % TRACKS.length;
+        if (audioCache.has(next) || Date.now() < (audioPrefetchRetryAfter.get(next) || 0)) return;
+        audioPrefetchTimer = window.setTimeout(() => {
+            audioPrefetchTimer = 0;
+            if (audio.paused || document.hidden || next !== (index + 1) % TRACKS.length) return;
+            let ahead = 0;
+            for (let i = 0; i < audio.buffered.length; i++) {
+                if (audio.buffered.start(i) <= audio.currentTime && audio.buffered.end(i) >= audio.currentTime) {
+                    ahead = audio.buffered.end(i) - audio.currentTime;
+                    break;
+                }
+            }
+            if (ahead < 10 && audio.readyState < 4) return;
+            if (typeof fetch !== 'function' || typeof AbortController !== 'function') return;
+            const controller = new AbortController();
+            const request = { controller, trackIndex: next };
+            audioPrefetch = request;
+            fetch(TRACKS[next].src, { signal: controller.signal, cache: 'default' })
+                .then(response => {
+                    if (!response.ok) throw new Error('Audio prefetch failed');
+                    return response.blob();
+                })
+                .then(blob => {
+                    if (controller.signal.aborted || !blob.size) return;
+                    const url = URL.createObjectURL(blob);
+                    audioCache.set(next, url);
+                    for (const [key, cachedUrl] of audioCache) {
+                        if (audioCache.size <= 2) break;
+                        if (key === index || key === next) continue;
+                        URL.revokeObjectURL(cachedUrl);
+                        audioCache.delete(key);
+                    }
+                })
+                .catch(() => {
+                    if (!controller.signal.aborted) audioPrefetchRetryAfter.set(next, Date.now() + 30000);
+                })
+                .finally(() => { if (audioPrefetch === request) audioPrefetch = null; });
+        }, 1000);
+    }
+
     let playerReturnContext = { href: '#store-heading', panelButtonId: 'store-nav-sheet' };
 
     function resolvePlayerReturnContext(trigger) {
@@ -2249,7 +2361,7 @@ const onSiteDomReady = callback => {
         view.dataset.trackTheme = t.theme || 'velune';
         el.title.textContent = t.title;
         el.artist.textContent = t.artist;
-        view.style.setProperty('--np-cover-bg', `url("${t.artWebp || t.art}")`);
+        syncArtworkBackground();
         el.artImg.alt = t.title;
         if (t.artWebp && el.artWebp.getAttribute('srcset') !== t.artWebp) el.artWebp.setAttribute('srcset', t.artWebp);
         else if (!t.artWebp) el.artWebp.removeAttribute('srcset');
@@ -2349,8 +2461,9 @@ const onSiteDomReady = callback => {
         index = nextIndex;
         audioPlayIntent++;
         playRequestPending = false;
+        cancelAudioPrefetch();
         audio.pause();
-        audio.src = TRACKS[index].src;
+        audio.src = audioCache.get(index) || TRACKS[index].src;
         setProgress(0, 0);
         el.status.textContent = '';
         renderInfo();
@@ -2466,13 +2579,19 @@ const onSiteDomReady = callback => {
     el.vol.addEventListener('input', () => setVolume(el.vol.value / 100));
 
     audio.addEventListener('loadedmetadata', () => setProgress(audio.currentTime, audio.duration));
-    audio.addEventListener('timeupdate', () => setProgress(audio.currentTime, audio.duration));
+    audio.addEventListener('timeupdate', () => {
+        setProgress(audio.currentTime, audio.duration);
+        scheduleNextAudio();
+    });
+    audio.addEventListener('progress', scheduleNextAudio);
+    audio.addEventListener('playing', scheduleNextAudio);
     audio.addEventListener('play', () => {
         playRequestPending = false;
         updatePlayUi();
     });
     audio.addEventListener('pause', () => {
         playRequestPending = false;
+        if (audio.paused) cancelAudioPrefetch();
         updatePlayUi();
     });
     audio.addEventListener('ended', () => {
@@ -2507,6 +2626,10 @@ const onSiteDomReady = callback => {
         const firstOpen = !hasOpenedOnce;
         const wasShownEarly = Boolean(window.__santilavaEarlyPlayerVisiblyOpen);
         hasOpenedOnce = true;
+        syncArtworkBackground();
+        TRACKS.forEach((_, trackIndex) => {
+            if (trackIndex !== index) prepareArtwork(trackIndex);
+        });
         busy = true;
         view.classList.toggle('is-first-open', firstOpen);
         if (index !== 0) loadTrack(0);
@@ -2566,6 +2689,7 @@ const onSiteDomReady = callback => {
         busy = true;
         audioPlayIntent++;
         playRequestPending = false;
+        cancelAudioPrefetch();
 
         const store = $('partituras');
         const finish = () => {
