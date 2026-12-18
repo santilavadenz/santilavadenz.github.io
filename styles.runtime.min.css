@@ -546,7 +546,7 @@ iframe{max-width:100%}.aspect-square,
     #np-view.is-closing .np-backdrop,
     #np-view.is-closing .np-art{filter:none;transition-duration:40ms !important}}#np-view[data-track-theme="noir"] #np-details,
 #np-view[data-track-theme="noir"] #np-details dt,
-#np-view[data-track-theme="noir"] #np-details dd{font-family:var(--sl-font-sans)}#hero .hero-listen-label{text-shadow:0 0 8px rgba(255, 255, 255, .28), 0 0 18px rgba(255, 255, 255, .12)}#np-view[data-track-theme="noir"] .np-title{bottom:3.95rem}#np-view[data-track-theme="noir"] .np-artist{bottom:2.55rem}@keyframes storePanelContentOut{from{opacity:1;transform:translate3d(0, 0, 0);filter:blur(0)}to{opacity:0;transform:translate3d(0, -8px, 0);filter:blur(1.5px)}}#partituras #store-panel-sheet.store-accordion-panel,
+#np-view[data-track-theme="noir"] #np-details dd{font-family:var(--sl-font-sans)}#hero .hero-listen-label{text-shadow:0 0 8px rgba(255, 255, 255, .28), 0 0 18px rgba(255, 255, 255, .12)}@keyframes storePanelContentOut{from{opacity:1;transform:translate3d(0, 0, 0);filter:blur(0)}to{opacity:0;transform:translate3d(0, -8px, 0);filter:blur(1.5px)}}#partituras #store-panel-sheet.store-accordion-panel,
 #partituras #store-panel-audio.store-accordion-panel,
 #videos.store-accordion-panel{transition:max-height 760ms cubic-bezier(.22, 1, .36, 1),
         opacity 620ms cubic-bezier(.4, 0, .2, 1) !important}#partituras .store-accordion-panel.is-entering .store-category-heading,
@@ -1027,10 +1027,17 @@ iframe{max-width:100%}.aspect-square,
     transition-duration: 140ms !important;
 }
 
-/* Increase only the header wordmark, retaining its existing typography. */
-#navbar a.font-serif { font-size: clamp(1.3rem, 5.4vw, 1.55rem) !important; }
+/* Size the fixed header and the player wordmark independently. */
+@media (max-width: 767.98px) {
+    #navbar a.font-serif { font-size: clamp(1.1rem, 4.7vw, 1.35rem) !important; }
+    #np-view .np-wordmark { font-size: .9rem; }
+}
+@media (max-width: 359px) {
+    #np-view .np-wordmark { font-size: .84rem; }
+}
 @media (min-width: 768px) {
-    #navbar a.font-serif { font-size: clamp(1.55rem, 2.06vw, 1.75rem) !important; }
+    #navbar a.font-serif { font-size: clamp(1.45rem, 1.9vw, 1.65rem) !important; }
+    #np-view .np-wordmark { font-size: 1.05rem; }
 }
 
 /* Keep the mobile player information above the device safe area. */
@@ -1038,15 +1045,13 @@ iframe{max-width:100%}.aspect-square,
     #np-view .np-body {
         height: calc(100dvh - 4.5rem - env(safe-area-inset-top, 0px));
     }
-    #np-view .np-kicker { bottom: calc(6.1rem + .3rem + env(safe-area-inset-bottom, 0px)) !important; }
-    #np-view .np-title { bottom: calc(3rem + .3rem + env(safe-area-inset-bottom, 0px)) !important; }
-    #np-view .np-artist { bottom: calc(1.65rem + .3rem + env(safe-area-inset-bottom, 0px)) !important; }
-    #np-view .np-linkblock { bottom: calc(1.35rem + .3rem + env(safe-area-inset-bottom, 0px)) !important; }
+    #np-view .np-kicker { bottom: calc(6.1rem - .25rem + env(safe-area-inset-bottom, 0px)) !important; }
+    #np-view .np-title { bottom: calc(3rem - .25rem + env(safe-area-inset-bottom, 0px)) !important; }
+    #np-view .np-artist { bottom: calc(1.65rem - .25rem + env(safe-area-inset-bottom, 0px)) !important; }
+    #np-view .np-linkblock { bottom: calc(1.35rem - .25rem + env(safe-area-inset-bottom, 0px)) !important; }
 }
 @media (prefers-reduced-motion: reduce) {
     #np-view.is-hero-entry,
     #np-view.is-hero-entry .np-backdrop,
     #np-view.is-hero-entry .np-art { transition-duration: .01ms !important; }
 }
-
-@media (max-width:767.98px){#navbar a.font-serif{font-size:clamp(1.2rem,5vw,1.45rem)!important}#np-view .np-wordmark{font-size:.78rem}#np-view .np-kicker{bottom:calc(6.1rem + .1rem + env(safe-area-inset-bottom,0px))!important}#np-view .np-title{bottom:calc(3rem + .1rem + env(safe-area-inset-bottom,0px))!important}#np-view .np-artist{bottom:calc(1.65rem + .1rem + env(safe-area-inset-bottom,0px))!important}#np-view .np-linkblock{bottom:calc(1.35rem + .1rem + env(safe-area-inset-bottom,0px))!important}}@media (max-width:359px){#np-view .np-wordmark{font-size:.72rem}}
