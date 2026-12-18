@@ -1184,7 +1184,9 @@ const onSiteDomReady = callback => {
 
         function releasePlayback(event) {
             const media = event.target;
-            if (!(media instanceof HTMLMediaElement) || activeMedia !== media) return;
+            // A pause event from the previous source can arrive after a new
+            // play request on the same element. It must not invalidate that request.
+            if (!(media instanceof HTMLMediaElement) || activeMedia !== media || (!media.paused && !media.ended)) return;
             activeMedia = null;
             requestId++;
         }
@@ -2104,7 +2106,11 @@ const onSiteDomReady = callback => {
             phrase: null,
             concept: null,
             details: [],
-            links: {}
+            links: {
+                youtube: 'https://youtu.be/TtarTIhqKT4?si=YSVqFtwXk968z5bK',
+                apple: 'https://music.apple.com/ar/album/serune-single/6840143865',
+                spotify: 'https://open.spotify.com/intl-es/track/4cA7xAqlLKxv6xfNcEBVPq?si=71ede115a61c4c1e'
+            }
         },
         {
             title: 'Velune',
@@ -2210,7 +2216,6 @@ const onSiteDomReady = callback => {
     const audioCache = new Map();
     const audioPrefetchRetryAfter = new Map();
     let audioPrefetch = null;
-    let audioPrefetchTimer = 0;
 
     // Decode cover art ahead of a switch. Never leave the previous cover
     // behind while a new image is being decoded.
@@ -2253,56 +2258,50 @@ const onSiteDomReady = callback => {
     }
 
     function cancelAudioPrefetch() {
-        window.clearTimeout(audioPrefetchTimer);
-        audioPrefetchTimer = 0;
         if (audioPrefetch) audioPrefetch.controller.abort();
         audioPrefetch = null;
     }
 
-    // Prepare one upcoming original file only after playback is established.
-    // The Blob URL is reused on selection, preserving the original audio bytes.
+    // Fetch one original file at a time after the current track is buffered.
+    // Keep a request alive across track switches so completed work is reusable.
     function scheduleNextAudio() {
-        if (audioPrefetchTimer || audioPrefetch || audio.paused || TRACKS.length < 2) return;
+        if (audioPrefetch || audio.paused || document.hidden || TRACKS.length < 2) return;
         const connection = navigator.connection;
         if (navigator.onLine === false || connection?.saveData || /(^|-)2g$|^3g$/.test(connection?.effectiveType || '')) return;
-        const next = (index + 1) % TRACKS.length;
-        if (audioCache.has(next) || Date.now() < (audioPrefetchRetryAfter.get(next) || 0)) return;
-        audioPrefetchTimer = window.setTimeout(() => {
-            audioPrefetchTimer = 0;
-            if (audio.paused || document.hidden || next !== (index + 1) % TRACKS.length) return;
-            let ahead = 0;
-            for (let i = 0; i < audio.buffered.length; i++) {
-                if (audio.buffered.start(i) <= audio.currentTime && audio.buffered.end(i) >= audio.currentTime) {
-                    ahead = audio.buffered.end(i) - audio.currentTime;
-                    break;
-                }
+        if (typeof fetch !== 'function' || typeof AbortController !== 'function') return;
+        let ahead = 0;
+        for (let i = 0; i < audio.buffered.length; i++) {
+            if (audio.buffered.start(i) <= audio.currentTime && audio.buffered.end(i) >= audio.currentTime) {
+                ahead = audio.buffered.end(i) - audio.currentTime;
+                break;
             }
-            if (ahead < 10 && audio.readyState < 4) return;
-            if (typeof fetch !== 'function' || typeof AbortController !== 'function') return;
-            const controller = new AbortController();
-            const request = { controller, trackIndex: next };
-            audioPrefetch = request;
-            fetch(TRACKS[next].src, { signal: controller.signal, cache: 'default' })
-                .then(response => {
-                    if (!response.ok) throw new Error('Audio prefetch failed');
-                    return response.blob();
-                })
-                .then(blob => {
-                    if (controller.signal.aborted || !blob.size) return;
-                    const url = URL.createObjectURL(blob);
-                    audioCache.set(next, url);
-                    for (const [key, cachedUrl] of audioCache) {
-                        if (audioCache.size <= 2) break;
-                        if (key === index || key === next) continue;
-                        URL.revokeObjectURL(cachedUrl);
-                        audioCache.delete(key);
-                    }
-                })
-                .catch(() => {
-                    if (!controller.signal.aborted) audioPrefetchRetryAfter.set(next, Date.now() + 30000);
-                })
-                .finally(() => { if (audioPrefetch === request) audioPrefetch = null; });
-        }, 1000);
+        }
+        if (ahead < 3 && audio.readyState < 4) return;
+        const next = Array.from({ length: TRACKS.length - 1 }, (_, offset) => (index + offset + 1) % TRACKS.length)
+            .find(i => !audioCache.has(i) && Date.now() >= (audioPrefetchRetryAfter.get(i) || 0));
+        if (next === undefined) return;
+        const controller = new AbortController();
+        const request = { controller, trackIndex: next };
+        audioPrefetch = request;
+        fetch(TRACKS[next].src, { signal: controller.signal, cache: 'default' })
+            .then(response => {
+                if (!response.ok) throw new Error('Audio prefetch failed');
+                return response.blob();
+            })
+            .then(blob => {
+                if (!controller.signal.aborted && blob.size && !audioCache.has(next)) {
+                    audioCache.set(next, URL.createObjectURL(blob));
+                }
+            })
+            .catch(() => {
+                if (!controller.signal.aborted) audioPrefetchRetryAfter.set(next, Date.now() + 30000);
+            })
+            .finally(() => {
+                if (audioPrefetch === request) {
+                    audioPrefetch = null;
+                    if (!controller.signal.aborted) scheduleNextAudio();
+                }
+            });
     }
 
     let playerReturnContext = { href: '#store-heading', panelButtonId: 'store-nav-sheet' };
@@ -2461,7 +2460,6 @@ const onSiteDomReady = callback => {
         index = nextIndex;
         audioPlayIntent++;
         playRequestPending = false;
-        cancelAudioPrefetch();
         audio.pause();
         audio.src = audioCache.get(index) || TRACKS[index].src;
         setProgress(0, 0);
@@ -2590,8 +2588,8 @@ const onSiteDomReady = callback => {
         updatePlayUi();
     });
     audio.addEventListener('pause', () => {
+        if (!audio.paused) return;
         playRequestPending = false;
-        if (audio.paused) cancelAudioPrefetch();
         updatePlayUi();
     });
     audio.addEventListener('ended', () => {
@@ -2749,11 +2747,8 @@ const onSiteDomReady = callback => {
     });
     const musicLaunchTriggers = [heroTrigger, navMusicTrigger, mobileMusicTrigger].filter(Boolean);
     musicLaunchTriggers.forEach(trigger => {
-        trigger.addEventListener('pointerdown', () => {
-            audio.preload = 'auto';
-            if (index !== 0) loadTrack(0);
-            playAudio();
-        }, { passive: true });
+        // Do not start playback on pointerdown: a touch may become a scroll.
+        trigger.addEventListener('click', () => { audio.preload = 'auto'; });
     });
     navMusicTrigger?.addEventListener('click', (e) => {
         e.preventDefault();
@@ -2792,7 +2787,7 @@ const onSiteDomReady = callback => {
         .observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
 
     /* ---------- Arranque ---------- */
-    audio.src = TRACKS[0].src;   // preload="none": nada se descarga hasta abrir el reproductor
+    if (!audio.getAttribute('src')) audio.src = TRACKS[0].src;
     setVolume(0.8);
 
     // iOS ignora el volumen por software: en ese caso se oculta el control

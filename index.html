@@ -712,6 +712,12 @@
                 }
 
                 window.__santilavaQueuedHeroTrigger = trigger;
+                // Preserve the user's playback gesture even if the runtime is still downloading.
+                const audio = document.getElementById('np-audio');
+                if (audio) {
+                    const attempt = audio.play();
+                    if (attempt?.catch) attempt.catch(() => {});
+                }
                 const view = document.getElementById('np-view');
                 if (!view) return;
                 window.__santilavaEarlyPlayerVisiblyOpen = true;
@@ -1606,13 +1612,9 @@ button, input:where([type="button"]), input:where([type="reset"]), input:where([
         window.__santilavaRuntimeReady = new Promise(resolve => {
             const dom = document.readyState !== 'loading' ? Promise.resolve()
                 : new Promise(done => document.addEventListener('DOMContentLoaded', done, { once: true }));
-            const styles = [...document.querySelectorAll('link[data-santilava-main-styles], link[data-santilava-utilities]')];
-            const loaded = styles.map(link => new Promise(done => {
-                if (link.dataset.santilavaFailed || (link.sheet && link.media !== 'print')) return done();
-                link.addEventListener('load', done, { once: true });
-                link.addEventListener('error', done, { once: true });
-            }));
-            Promise.all([dom, ...loaded]).then(() => {
+            // Player controls can initialize as soon as the DOM is available.
+            // The loading sequence separately waits for the styles it needs.
+            dom.then(() => {
                 const script = document.createElement('script');
                 script.src = 'site-runtime.min.js';
                 script.onload = () => resolve({ status: 'loaded' });
@@ -2389,7 +2391,7 @@ button, input:where([type="button"]), input:where([type="reset"]), input:where([
             </aside>
         </div>
     </div>
-    <audio id="np-audio" preload="none"></audio>
+    <audio id="np-audio" preload="none" src="SERUNE - 24 BITS - 192 KHZ.wav"></audio>
 </div>
 
 <section id="partituras" class="pt-24 md:pt-32 pb-0 safe-padding bg-zinc-950 scroll-mt-20 flow-root" style="background-color:#09090b;" aria-labelledby="store-heading">
