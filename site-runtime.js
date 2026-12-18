@@ -2217,6 +2217,164 @@ const onSiteDomReady = callback => {
         (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     let preparationStarted = false;
 
+    // Mobile browsers may ignore media preload, especially on iOS. Decode
+    // the original files ahead of time and keep a native fallback for cold
+    // tracks, unsupported browsers and data-saving connections.
+    const mobilePlayer = window.matchMedia('(max-width: 767px)');
+    const mobileBuffers = new Map();
+    let mobileContext = null;
+    function getMobileContext() {
+        if (!mobilePlayer.matches) return null;
+        if (!mobileContext) {
+            const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+            if (!AudioContextClass) return null;
+            try { mobileContext = new AudioContextClass({ latencyHint: 'interactive' }); }
+            catch { return null; }
+        }
+        return mobileContext;
+    }
+
+    // Keep the HTML audio element as the identity used by the existing
+    // single-playback manager and UI. Only on mobile, use a decoded buffer
+    // when available. Unprepared tracks retain native streaming playback.
+    function installMobileTransport(media, trackIndex) {
+        if (!mobilePlayer.matches || media.__santilavaMobileTransport) return;
+        const proto = HTMLMediaElement.prototype;
+        const descriptors = Object.fromEntries(['paused', 'ended', 'duration', 'currentTime']
+            .map(key => [key, Object.getOwnPropertyDescriptor(proto, key)]));
+        if (Object.values(descriptors).some(d => !d?.get) || !descriptors.currentTime.set) return;
+        const nativePlay = media.play.bind(media);
+        const nativePause = media.pause.bind(media);
+        let buffered = false, paused = true, ended = false, offset = 0, started = 0;
+        let source = null, gain = null, ticker = 0, intent = 0;
+        const emit = name => media.dispatchEvent(new Event(name));
+        const clock = () => buffered && !paused && mobileContext
+            ? Math.min(mobileBuffers.get(trackIndex).duration, offset + mobileContext.currentTime - started)
+            : offset;
+        const stopNode = () => {
+            if (ticker) { window.clearInterval(ticker); ticker = 0; }
+            if (source) {
+                source.onended = null;
+                try { source.stop(); } catch {}
+                source.disconnect();
+                source = null;
+            }
+            if (gain) { gain.disconnect(); gain = null; }
+        };
+        const startNode = () => {
+            const context = mobileContext;
+            const buffer = mobileBuffers.get(trackIndex);
+            if (!context || !buffer) throw new Error('Audio buffer unavailable');
+            stopNode();
+            if (offset >= buffer.duration) offset = 0;
+            const node = context.createBufferSource();
+            node.buffer = buffer;
+            gain = context.createGain();
+            gain.gain.value = media.muted ? 0 : media.volume;
+            node.connect(gain);
+            gain.connect(context.destination);
+            source = node;
+            started = context.currentTime;
+            node.onended = () => {
+                if (source !== node || paused) return;
+                offset = buffer.duration;
+                paused = true;
+                ended = true;
+                stopNode();
+                emit('timeupdate');
+                emit('ended');
+            };
+            node.start(0, offset);
+            ticker = window.setInterval(() => emit('timeupdate'), 180);
+        };
+        const props = {
+            paused: { configurable: true, get: () => buffered ? paused : descriptors.paused.get.call(media) },
+            ended: { configurable: true, get: () => buffered ? ended : descriptors.ended.get.call(media) },
+            duration: { configurable: true, get: () => buffered ? mobileBuffers.get(trackIndex).duration : descriptors.duration.get.call(media) },
+            currentTime: {
+                configurable: true,
+                get: () => buffered ? clock() : descriptors.currentTime.get.call(media),
+                set: value => {
+                    if (!buffered) { descriptors.currentTime.set.call(media, value); return; }
+                    offset = Math.max(0, Math.min(Number(value) || 0, mobileBuffers.get(trackIndex).duration));
+                    ended = false;
+                    if (!paused && source) startNode();
+                    emit('timeupdate');
+                }
+            },
+            play: { configurable: true, value: () => {
+                const context = buffered ? mobileContext : getMobileContext();
+                const buffer = mobileBuffers.get(trackIndex);
+                // Resume on the original user gesture even if decoding has
+                // not finished yet, so later switches can start immediately.
+                if (context?.state === 'suspended') void context.resume().catch(() => {});
+                if (!context || !buffer || (!mobilePlayer.matches && !buffered)) return nativePlay();
+                if (buffered && !paused) return Promise.resolve();
+                if (!buffered) {
+                    nativePause();
+                    buffered = true;
+                    offset = 0;
+                    emit('loadedmetadata');
+                }
+                if (ended) offset = 0;
+                ended = false;
+                paused = false;
+                const request = ++intent;
+                const begin = () => {
+                    if (request !== intent || paused) throw new DOMException('Playback cancelled', 'AbortError');
+                    startNode();
+                    emit('play');
+                    emit('playing');
+                };
+                if (context.state === 'running') {
+                    try { begin(); return Promise.resolve(); }
+                    catch (error) { paused = true; stopNode(); return Promise.reject(error); }
+                }
+                return context.resume().then(begin).catch(error => {
+                    if (request === intent) { paused = true; stopNode(); }
+                    throw error;
+                });
+            } },
+            pause: { configurable: true, value: () => {
+                if (!buffered) { nativePause(); return; }
+                if (paused) return;
+                offset = clock();
+                paused = true;
+                ++intent;
+                stopNode();
+                emit('pause');
+            } }
+        };
+        try {
+            Object.defineProperties(media, props);
+            media.__santilavaMobileTransport = true;
+            media.addEventListener('volumechange', () => {
+                if (gain) gain.gain.value = media.muted ? 0 : media.volume;
+            });
+        } catch { /* Native playback remains available. */ }
+    }
+
+    function prepareMobileAudio() {
+        const context = getMobileContext();
+        if (!context || typeof fetch !== 'function') return;
+        const order = Array.from({ length: TRACKS.length }, (_, n) => (index + n) % TRACKS.length);
+        let cursor = 0;
+        const worker = async () => {
+            while (cursor < order.length) {
+                const i = order[cursor++];
+                try {
+                    const response = await fetch(TRACKS[i].src, { cache: 'default', priority: 'low' });
+                    if (!response.ok) throw new Error('Audio download failed');
+                    const bytes = await response.arrayBuffer();
+                    const buffer = await context.decodeAudioData(bytes);
+                    if (buffer.duration > 0) mobileBuffers.set(i, buffer);
+                } catch { /* The original native media source remains the fallback. */ }
+            }
+        };
+        void worker();
+        void worker();
+    }
+
     // Decode cover art ahead of a switch. Never leave the previous cover
     // behind while a new image is being decoded.
     function prepareArtwork(trackIndex) {
@@ -2263,9 +2421,10 @@ const onSiteDomReady = callback => {
         if (trackMedia.has(i)) return trackMedia.get(i);
         const media = document.createElement('audio');
         media.hidden = true;
-        media.preload = needsIOSPreload ? 'none' : 'auto';
+        media.preload = (mobilePlayer.matches || needsIOSPreload) ? 'none' : 'auto';
         media.setAttribute('playsinline', '');
         bindTrackMedia(media);
+        installMobileTransport(media, i);
         view.append(media);
         trackMedia.set(i, media);
         media.src = TRACKS[i].src;
@@ -2277,6 +2436,10 @@ const onSiteDomReady = callback => {
         const connection = navigator.connection;
         if (navigator.onLine === false || connection?.saveData || /(^|-)2g$|^3g$/.test(connection?.effectiveType || '')) return;
         preparationStarted = true;
+        if (mobilePlayer.matches) {
+            prepareMobileAudio();
+            return;
+        }
         if (needsIOSPreload && typeof fetch === 'function' && typeof URL.createObjectURL === 'function') {
             // iOS may ignore preload=auto. Cache the original bytes once so a
             // later user gesture can play locally without waiting for a download.
@@ -2331,6 +2494,11 @@ const onSiteDomReady = callback => {
     }
 
     function prepareAfterPageReady() {
+        if (mobilePlayer.matches) {
+            // Do not wait for unrelated images or the page's load event.
+            window.setTimeout(startTrackPreparation, 0);
+            return;
+        }
         const schedule = () => {
             if (document.hidden) return;
             if ('requestIdleCallback' in window) window.requestIdleCallback(startTrackPreparation, { timeout: 2000 });
@@ -2666,6 +2834,7 @@ const onSiteDomReady = callback => {
         });
     }
     bindTrackMedia(audio);
+    installMobileTransport(audio, 0);
     function onViewFade(callback, fallbackMs) {
         let finished = false;
         let timeoutId;
