@@ -8517,3 +8517,90 @@ html[data-resource-constrained] #partituras .store-edge-light {
         }
     }
 }
+
+/* Mobile Store and players: keep the product hierarchy inside narrow viewports. */
+@media (max-width: 767.98px) {
+    #partituras > .store-content { padding-inline: 1rem; }
+    #partituras .store-header { padding-inline: 0; }
+    #partituras .store-category-nav { width: 100%; gap: .75rem; }
+    #partituras .store-category-nav > button {
+        min-height: 5.5rem !important;
+        padding-inline: 1rem;
+    }
+    #partituras:not(.store-panels-closed) { min-height: 0; }
+    #partituras:not(.store-panels-closed) + #sobre-mi { padding-top: 3rem !important; }
+    #partituras:not(.store-panels-closed) + #sobre-mi .story-inner { padding-top: 1rem; }
+
+    #store-panel-audio .store-product-track > .product-carousel-slide > div:last-child {
+        padding: 1.15rem !important;
+    }
+    #store-panel-audio .store-product-track > .product-carousel-slide .flex.justify-between.items-start.mb-3 {
+        align-items: baseline;
+        gap: .5rem;
+    }
+    #store-panel-audio .store-product-track > .product-carousel-slide .store-song-title {
+        font-size: clamp(1.15rem, 5vw, 1.4rem) !important;
+        line-height: 1.25;
+    }
+    #store-panel-audio .store-product-track > .product-carousel-slide .flex.justify-between.items-start.mb-3 > span {
+        flex: 0 0 auto;
+        font-size: 1rem !important;
+    }
+    #store-panel-audio .store-product-track > .product-carousel-slide p {
+        font-size: .8rem !important;
+        line-height: 1.55 !important;
+        margin-bottom: 1rem !important;
+    }
+    #store-panel-audio .store-product-track > .product-carousel-slide .flex.flex-wrap.gap-2 {
+        margin-bottom: .85rem !important;
+    }
+
+    #videos .video-product-card > .video-product-content {
+        justify-content: flex-start;
+        gap: 1.05rem;
+        padding: 1.15rem !important;
+    }
+    #videos .video-product-track > .video-product-card > .video-preview:not(:fullscreen):not(.is-fullscreen):not(.is-player-fullscreen) {
+        height: clamp(17rem, 85vw, 22rem) !important;
+        aspect-ratio: auto !important;
+    }
+    #videos .video-preview::before { opacity: .52; }
+    #videos .video-product-heading {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: .35rem;
+        margin-bottom: .8rem !important;
+    }
+    #videos .video-product-price {
+        flex-direction: row;
+        align-items: baseline;
+        gap: .65rem;
+    }
+    #videos .video-product-price > del { font-size: .85rem !important; }
+    #videos .video-product-price > span { font-size: 1.28rem !important; }
+    #videos .video-product-badges { gap: .4rem; margin-bottom: .8rem !important; }
+    #videos .video-product-description {
+        margin-bottom: 0 !important;
+        font-size: .8rem !important;
+        line-height: 1.55 !important;
+    }
+    #videos .video-product-footer { margin-top: 0; }
+    #videos .video-preview-player { pointer-events: none; }
+
+    #np-view .np-art { width: min(57vw, 34vh, 19rem) !important; }
+    #np-view .np-art-arrow { width: 2.75rem; height: 2.75rem; }
+    #np-view .np-art-arrow--prev { left: calc(-1 * min(18vw, 3.7rem)) !important; }
+    #np-view .np-art-arrow--next { right: calc(-1 * min(18vw, 3.7rem)) !important; }
+}
+
+@media (max-width: 767.98px) {
+    html[data-resource-constrained] #partituras .sheet-carousel-slide,
+    html[data-resource-constrained] #store-panel-audio .store-product-track > .product-carousel-slide,
+    html[data-resource-constrained] #videos .video-product-track > .product-carousel-slide {
+        --store-edge-angle: 0deg !important;
+    }
+    html[data-resource-constrained] #partituras .product-carousel-slide > .store-edge-track > .store-edge-light {
+        transform: translate(-50%, -50%) rotate(0deg) !important;
+        will-change: auto !important;
+    }
+}

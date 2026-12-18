@@ -1146,7 +1146,9 @@ const onSiteDomReady = callback => {
             }
 
             return Promise.resolve(attempt).then(value => {
-                if (activeMedia !== media || requestId !== intent) media.pause();
+                // A newer request for the same media may already be playing.
+                // Do not let the older promise pause that newer attempt.
+                if (activeMedia !== media) media.pause();
                 return value;
             }, error => {
                 if (activeMedia === media && requestId === intent) {
@@ -1164,8 +1166,13 @@ const onSiteDomReady = callback => {
 
             if (intent !== undefined) {
                 if (activeMedia !== media || intent !== requestId) {
-                    media.pause();
-                    return;
+                    if (media instanceof HTMLVideoElement && !activeMedia) {
+                        activeMedia = media;
+                        managedRequests.set(media, ++requestId);
+                    } else {
+                        media.pause();
+                        return;
+                    }
                 }
             } else if (activeMedia !== media) {
                 activeMedia = media;
@@ -2182,6 +2189,7 @@ const onSiteDomReady = callback => {
     let busy = false;
     let hasOpenedOnce = false;
     let playRequestPending = false;
+    let audioPlayIntent = 0;
     let progressRowIndex = -1;
     let progressRowDuration = '';
     let artworkSwap;
@@ -2339,6 +2347,7 @@ const onSiteDomReady = callback => {
         const nextIndex = (i + TRACKS.length) % TRACKS.length;
         const changed = nextIndex !== index;
         index = nextIndex;
+        audioPlayIntent++;
         playRequestPending = false;
         audio.pause();
         audio.src = TRACKS[index].src;
@@ -2362,11 +2371,15 @@ const onSiteDomReady = callback => {
 
     function playAudio() {
         if (!audio.paused || playRequestPending) return;
+        const intent = ++audioPlayIntent;
         playRequestPending = true;
         const requestedSrc = audio.src;
         const p = window.SantilavaPlayback.play(audio);
         if (p && typeof p.then === 'function') {
-            p.then(() => { playRequestPending = false; }).catch(() => {
+            p.then(() => {
+                if (intent === audioPlayIntent) playRequestPending = false;
+            }).catch(() => {
+                if (intent !== audioPlayIntent) return;
                 playRequestPending = false;
                 if (audio.src !== requestedSrc) return;
                 view.classList.add('np-audio-blocked');
@@ -2378,8 +2391,12 @@ const onSiteDomReady = callback => {
     }
 
     function togglePlay() {
-        if (audio.paused) playAudio();
-        else audio.pause();
+        if (playRequestPending || !audio.paused) {
+            audioPlayIntent++;
+            playRequestPending = false;
+            audio.pause();
+            updatePlayUi();
+        } else playAudio();
     }
 
     function setProgress(cur, dur) {
@@ -2547,6 +2564,8 @@ const onSiteDomReady = callback => {
         if (!isOpen || busy) return;
         isOpen = false;
         busy = true;
+        audioPlayIntent++;
+        playRequestPending = false;
 
         const store = $('partituras');
         const finish = () => {
@@ -2622,8 +2641,7 @@ const onSiteDomReady = callback => {
     window.addEventListener('santilava:open-player', () => openView(mobileMusicTrigger || heroTrigger));
     el.art.addEventListener('click', (e) => {
         if (e.target.closest('.np-art-arrow')) return;
-        if (audio.paused) playAudio();
-        else audio.pause();
+        togglePlay();
     });
     el.art.addEventListener('keydown', (e) => {
         if (e.target !== el.artImg && e.target !== el.art) return;
@@ -2966,7 +2984,9 @@ const onSiteDomReady = callback => {
         panel.style.visibility = 'hidden';
         panel.style.overflow = 'visible';
         panel.style.transition = 'none';
-        const height = slot.getBoundingClientRect().height;
+        // All categories share one grid cell. Measuring the grid would include
+        // the outgoing panel and overestimate the incoming category's height.
+        const height = panel.getBoundingClientRect().height;
         panel.hidden = wasHidden;
         if (originalStyle === null) panel.removeAttribute('style');
         else panel.setAttribute('style', originalStyle);
@@ -2974,17 +2994,8 @@ const onSiteDomReady = callback => {
     }
 
     function reserveMobileStoreOpenHeight() {
-        if (!storeSection || !mobileStoreMode.matches || mobileStoreReservedHeight !== null) return;
-
-        const activePanel = panels.find(panel => !panel.hidden && panel.classList.contains('is-expanded'));
-        const activeSlot = activePanel ? getPanelFlowSlot(activePanel) : null;
-        const activeContribution = activeSlot
-            ? activeSlot.getBoundingClientRect().height + getVerticalMargins(activeSlot)
-            : 0;
-        const baseHeight = Math.max(0, storeSection.getBoundingClientRect().height - activeContribution);
-        const largestPanel = panels.reduce((largest, panel) => Math.max(largest, measurePanelFlowHeight(panel)), 0);
-        mobileStoreReservedHeight = Math.ceil(baseHeight + largestPanel);
-        storeSection.style.minHeight = `${mobileStoreReservedHeight}px`;
+        // The open panel already supplies its own height. Reserving the tallest
+        // category here leaves a large empty gap before My Story on small phones.
     }
 
     function prepareStorePanelSwitch(previousPanel, requestedPanel) {
@@ -3094,7 +3105,7 @@ const onSiteDomReady = callback => {
             const previousHeaderSectionOffset = shouldAnchorHeader
                 ? storeSection.querySelector('.store-header').getBoundingClientRect().top - storeSection.getBoundingClientRect().top
                 : null;
-            if (isSectionSwitch && !mobileStoreMode.matches) prepareStorePanelSwitch(previousPanel, requestedPanel);
+            if (isSectionSwitch) prepareStorePanelSwitch(previousPanel, requestedPanel);
             suspendStoreScrollAnchoring();
             desiredPanel = requestedPanel;
             categoryButtons.forEach(otherButton => {
@@ -3495,6 +3506,21 @@ const onSiteDomReady = callback => {
         syncFrame = 0;
         const resumedDesktopCategories = [];
         store.querySelectorAll(edgeSelector).forEach(element => {
+            const wasStatic = element.classList.contains('store-edge-static');
+            const staticMobileProduct = constrained && !desktopStore.matches &&
+                !element.matches('.store-category-nav > button');
+            element.classList.toggle('store-edge-static', staticMobileProduct);
+            if (staticMobileProduct) {
+                catchups.delete(element);
+                stopLocalEdge(element);
+                element.style.setProperty('--store-edge-angle', '0deg');
+                element.classList.remove('store-edge-paused');
+                previousState.set(element, false);
+                return;
+            }
+            if (wasStatic && !staticMobileProduct) {
+                element.style.removeProperty('--store-edge-angle');
+            }
             if (desktopStore.matches && element.matches('.store-category-nav > button')) {
                 const selected = isSelected(element);
                 if (previousState.get(element) && !selected) resumedDesktopCategories.push(element);
@@ -3674,6 +3700,8 @@ const onSiteDomReady = callback => {
         desktopVideoMode.addEventListener('change', prioritizePoster);
         let desktopPlayIntent = 0;
         let desktopPlayPending = false;
+        let mobilePlayIntent = 0;
+        let mobilePlayPending = false;
         let wasFull = false;
         let closing = false;
         let customFullscreen = false;
@@ -3752,6 +3780,11 @@ const onSiteDomReady = callback => {
         function prepareVideoSource() {
             if (videoSourcePrepared || !video.dataset.videoSrc || (active && active !== player)) return;
             if (desktopVideoMode.matches) video.preload = 'metadata';
+            else {
+                video.playsInline = true;
+                video.setAttribute('playsinline', '');
+                video.setAttribute('webkit-playsinline', '');
+            }
             if (video.dataset.poster) video.poster = video.dataset.poster;
             video.src = video.dataset.videoSrc;
             videoSourcePrepared = true;
@@ -3815,7 +3848,7 @@ const onSiteDomReady = callback => {
             labelButton(toggle, playing ? 'Pause' : 'Play');
             cancelAnimationFrame(timelineFrame);
             timelineFrame = 0;
-            if (playing) timelineFrame = requestAnimationFrame(tick);
+            if (playing && desktopVideoMode.matches) timelineFrame = requestAnimationFrame(tick);
             else updateTimeline();
             scheduleIdle();
         }
@@ -4069,9 +4102,9 @@ const onSiteDomReady = callback => {
                     await exitScreen();
                     await changed;
                 } else {
-                    reserveCardFlow();
                     const request = stage.requestFullscreen || stage.webkitRequestFullscreen;
                     const nativeVideoOnly = !(request && document.fullscreenEnabled !== false) && Boolean(video.webkitEnterFullscreen);
+                    if (!nativeVideoOnly) reserveCardFlow();
                     if (desktopVideoMode.matches) {
                         stage.classList.add('is-screen-moving');
                         if (!nativeVideoOnly) stage.classList.add('is-screen-transitioning');
@@ -4142,10 +4175,15 @@ const onSiteDomReady = callback => {
                 });
                 return;
             }
-            stage.classList.add('is-playing');
-            toggle.dataset.playerState = 'playing';
-            labelButton(toggle, 'Pause');
-            window.SantilavaPlayback.play(video).catch(error => {
+            const intent = ++mobilePlayIntent;
+            mobilePlayPending = true;
+            Promise.resolve(window.SantilavaPlayback.play(video)).then(() => {
+                if (intent !== mobilePlayIntent || !isExpanded()) return;
+                mobilePlayPending = false;
+                updatePlayback();
+            }).catch(error => {
+                if (intent !== mobilePlayIntent) return;
+                mobilePlayPending = false;
                 if (isExpanded() && error.name !== 'AbortError' && !video.error) {
                     status.textContent = translate('Preview unavailable in this browser');
                 }
@@ -4172,6 +4210,8 @@ const onSiteDomReady = callback => {
         }
         function finishClose(returnFocus) {
             if (active === player) active = null;
+            mobilePlayIntent++;
+            mobilePlayPending = false;
             if (desktopVideoMode.matches) {
                 desktopPlayIntent++;
                 desktopPlayPending = false;
@@ -4250,7 +4290,9 @@ const onSiteDomReady = callback => {
                 }
                 return;
             }
-            if (stage.classList.contains('is-playing') || !video.paused) {
+            if (mobilePlayPending || !video.paused) {
+                mobilePlayIntent++;
+                mobilePlayPending = false;
                 video.pause();
                 updatePlayback();
             } else play();
