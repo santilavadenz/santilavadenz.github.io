@@ -2180,7 +2180,7 @@ const onSiteDomReady = callback => {
     /* ---------- Referencias ---------- */
     const $ = (id) => document.getElementById(id);
     const view = $('np-view');
-    const audio = $('np-audio');
+    let audio = $('np-audio');
     const mainAudio = $('audio-player');
     const openBtn = $('open-player');
     const heroTrigger = document.querySelector('.hero-listen-trigger');
@@ -2211,9 +2211,11 @@ const onSiteDomReady = callback => {
     let progressRowDuration = '';
     let artworkSwap;
     const preparedArtwork = new Map();
-    const audioCache = new Map();
-    const audioPrefetchRetryAfter = new Map();
-    let audioPrefetch = null;
+    const trackMedia = new Map([[0, audio]]);
+    const preparedAudioUrls = new Map();
+    const needsIOSPreload = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    let preparationStarted = false;
 
     // Decode cover art ahead of a switch. Never leave the previous cover
     // behind while a new image is being decoded.
@@ -2255,51 +2257,101 @@ const onSiteDomReady = callback => {
         }
     }
 
-    function cancelAudioPrefetch() {
-        if (audioPrefetch) audioPrefetch.controller.abort();
-        audioPrefetch = null;
+    // Each track keeps its own media element. Switching never replaces the
+    // source of a buffered decoder or starts a second download of that track.
+    function prepareTrack(i) {
+        if (trackMedia.has(i)) return trackMedia.get(i);
+        const media = document.createElement('audio');
+        media.hidden = true;
+        media.preload = needsIOSPreload ? 'none' : 'auto';
+        media.setAttribute('playsinline', '');
+        bindTrackMedia(media);
+        view.append(media);
+        trackMedia.set(i, media);
+        media.src = TRACKS[i].src;
+        return media;
     }
 
-    // Fetch one original file at a time after the current track is buffered.
-    // Keep a request alive across track switches so completed work is reusable.
-    function scheduleNextAudio() {
-        if (audioPrefetch || audio.paused || document.hidden || TRACKS.length < 2) return;
+    function startTrackPreparation() {
+        if (preparationStarted) return;
         const connection = navigator.connection;
         if (navigator.onLine === false || connection?.saveData || /(^|-)2g$|^3g$/.test(connection?.effectiveType || '')) return;
-        if (typeof fetch !== 'function' || typeof AbortController !== 'function') return;
-        let ahead = 0;
-        for (let i = 0; i < audio.buffered.length; i++) {
-            if (audio.buffered.start(i) <= audio.currentTime && audio.buffered.end(i) >= audio.currentTime) {
-                ahead = audio.buffered.end(i) - audio.currentTime;
-                break;
-            }
-        }
-        if (ahead < 3 && audio.readyState < 4) return;
-        const next = Array.from({ length: TRACKS.length - 1 }, (_, offset) => (index + offset + 1) % TRACKS.length)
-            .find(i => !audioCache.has(i) && Date.now() >= (audioPrefetchRetryAfter.get(i) || 0));
-        if (next === undefined) return;
-        const controller = new AbortController();
-        const request = { controller, trackIndex: next };
-        audioPrefetch = request;
-        fetch(TRACKS[next].src, { signal: controller.signal, cache: 'default' })
-            .then(response => {
-                if (!response.ok) throw new Error('Audio prefetch failed');
-                return response.blob();
-            })
-            .then(blob => {
-                if (!controller.signal.aborted && blob.size && !audioCache.has(next)) {
-                    audioCache.set(next, URL.createObjectURL(blob));
+        preparationStarted = true;
+        if (needsIOSPreload && typeof fetch === 'function' && typeof URL.createObjectURL === 'function') {
+            // iOS may ignore preload=auto. Cache the original bytes once so a
+            // later user gesture can play locally without waiting for a download.
+            const order = Array.from({ length: TRACKS.length }, (_, n) => (index + n) % TRACKS.length);
+            let cursor = 0;
+            const worker = async () => {
+                while (cursor < order.length) {
+                    const i = order[cursor++];
+                    const media = prepareTrack(i);
+                    try {
+                        const response = await fetch(TRACKS[i].src, { cache: 'default' });
+                        if (!response.ok) throw new Error('Audio preparation failed');
+                        const blob = await response.blob();
+                        if (!blob.size) throw new Error('Empty audio');
+                        const url = URL.createObjectURL(blob);
+                        preparedAudioUrls.set(i, url);
+                        // Never replace a source while it is playing or has
+                        // an outstanding user-initiated play request.
+                        if (media !== audio && media.paused) {
+                            media.src = url;
+                            media.preload = 'auto';
+                        }
+                    } catch {
+                        if (media !== audio && media.paused) media.preload = 'auto';
+                    }
                 }
-            })
-            .catch(() => {
-                if (!controller.signal.aborted) audioPrefetchRetryAfter.set(next, Date.now() + 30000);
-            })
-            .finally(() => {
-                if (audioPrefetch === request) {
-                    audioPrefetch = null;
-                    if (!controller.signal.aborted) scheduleNextAudio();
+            };
+            void worker();
+            void worker();
+            return;
+        }
+        // Start with the current and next tracks; prepare the remaining track
+        // once the next is usable, or after a bounded delay on browsers that
+        // defer preload events (notably iOS).
+        audio.preload = 'auto';
+        const next = (index + 1) % TRACKS.length;
+        const nextMedia = prepareTrack(next);
+        let completed = false;
+        const rest = () => {
+            if (completed) return;
+            completed = true;
+            window.clearTimeout(timer);
+            nextMedia.removeEventListener('canplay', rest);
+            nextMedia.removeEventListener('error', rest);
+            if (document.hidden) return;
+            TRACKS.forEach((_, i) => prepareTrack(i));
+        };
+        const timer = window.setTimeout(rest, 1200);
+        nextMedia.addEventListener('canplay', rest, { once: true });
+        nextMedia.addEventListener('error', rest, { once: true });
+        if (nextMedia.readyState >= 3) rest();
+    }
+
+    function prepareAfterPageReady() {
+        const schedule = () => {
+            if (document.hidden) return;
+            if ('requestIdleCallback' in window) window.requestIdleCallback(startTrackPreparation, { timeout: 2000 });
+            else window.setTimeout(startTrackPreparation, 0);
+        };
+        const afterLoad = () => {
+            if (!document.documentElement.hasAttribute('data-santilava-reloading')) return schedule();
+            const observer = new MutationObserver(() => {
+                if (!document.documentElement.hasAttribute('data-santilava-reloading')) {
+                    observer.disconnect();
+                    schedule();
                 }
             });
+            observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-santilava-reloading'] });
+        };
+        if (document.readyState === 'complete') afterLoad();
+        else window.addEventListener('load', afterLoad, { once: true });
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden && document.readyState === 'complete' &&
+                !document.documentElement.hasAttribute('data-santilava-reloading')) schedule();
+        });
     }
 
     let playerReturnContext = { href: '#store-heading', panelButtonId: 'store-nav-sheet' };
@@ -2458,8 +2510,21 @@ const onSiteDomReady = callback => {
         index = nextIndex;
         audioPlayIntent++;
         playRequestPending = false;
-        audio.pause();
-        audio.src = audioCache.get(index) || TRACKS[index].src;
+        const previousMedia = audio;
+        previousMedia.pause();
+        const nextMedia = prepareTrack(index);
+        if (previousMedia !== nextMedia) {
+            previousMedia.removeAttribute('id');
+            audio = nextMedia;
+            audio.id = 'np-audio';
+            audio.volume = previousMedia.volume;
+            const preparedUrl = preparedAudioUrls.get(index);
+            if (preparedUrl && audio.src !== preparedUrl) {
+                audio.src = preparedUrl;
+                audio.preload = 'auto';
+            }
+        }
+        if (audio.currentTime > 0) audio.currentTime = 0;
         setProgress(0, 0);
         el.status.textContent = '';
         renderInfo();
@@ -2574,30 +2639,33 @@ const onSiteDomReady = callback => {
 
     el.vol.addEventListener('input', () => setVolume(el.vol.value / 100));
 
-    audio.addEventListener('loadedmetadata', () => setProgress(audio.currentTime, audio.duration));
-    audio.addEventListener('timeupdate', () => {
-        setProgress(audio.currentTime, audio.duration);
-        scheduleNextAudio();
-    });
-    audio.addEventListener('progress', scheduleNextAudio);
-    audio.addEventListener('playing', scheduleNextAudio);
-    audio.addEventListener('play', () => {
-        playRequestPending = false;
-        updatePlayUi();
-    });
-    audio.addEventListener('pause', () => {
-        if (!audio.paused) return;
-        playRequestPending = false;
-        updatePlayUi();
-    });
-    audio.addEventListener('ended', () => {
-        if (index + 1 < TRACKS.length) selectTrack(index + 1, true);
-        else updatePlayUi();
-    });
-    audio.addEventListener('error', () => {
-        el.status.textContent = dict().unavailable;
-        updatePlayUi();
-    });
+    function bindTrackMedia(media) {
+        const on = (type, handler) => media.addEventListener(type, () => {
+            if (media === audio) handler();
+        });
+        on('loadedmetadata', () => setProgress(audio.currentTime, audio.duration));
+        on('timeupdate', () => setProgress(audio.currentTime, audio.duration));
+        on('play', () => {
+            if (audio.paused) return;
+            playRequestPending = false;
+            updatePlayUi();
+        });
+        on('pause', () => {
+            if (!audio.paused) return;
+            playRequestPending = false;
+            updatePlayUi();
+        });
+        on('ended', () => {
+            if (index + 1 < TRACKS.length) selectTrack(index + 1, true);
+            else updatePlayUi();
+        });
+        on('error', () => {
+            playRequestPending = false;
+            el.status.textContent = dict().unavailable;
+            updatePlayUi();
+        });
+    }
+    bindTrackMedia(audio);
     function onViewFade(callback, fallbackMs) {
         let finished = false;
         let timeoutId;
@@ -2698,7 +2766,6 @@ const onSiteDomReady = callback => {
         busy = true;
         audioPlayIntent++;
         playRequestPending = false;
-        cancelAudioPrefetch();
 
         const store = $('partituras');
         const finish = () => {
@@ -2760,7 +2827,7 @@ const onSiteDomReady = callback => {
     musicLaunchTriggers.forEach(trigger => {
         // Warm the initial source on intent, without starting playback on touch.
         const warm = () => {
-            if (index === 0 && audio.preload !== 'auto') audio.preload = 'auto';
+            if (!needsIOSPreload && index === 0 && audio.preload !== 'auto') audio.preload = 'auto';
         };
         trigger.addEventListener('pointerenter', event => {
             if (event.pointerType === 'mouse') warm();
@@ -2807,6 +2874,7 @@ const onSiteDomReady = callback => {
 
     /* ---------- Arranque ---------- */
     if (!audio.getAttribute('src')) audio.src = TRACKS[0].src;
+    prepareAfterPageReady();
     setVolume(0.8);
 
     // iOS ignora el volumen por software: en ese caso se oculta el control
