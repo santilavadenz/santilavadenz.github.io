@@ -2206,6 +2206,7 @@ const onSiteDomReady = callback => {
     let index = 0;
     let isOpen = false;
     let busy = false;
+    let cancelViewFade = () => {};
     let hasOpenedOnce = false;
     let playRequestPending = false;
     let audioPlayIntent = 0;
@@ -2615,11 +2616,19 @@ const onSiteDomReady = callback => {
         };
         view.addEventListener('transitionend', onEnd);
         timeoutId = window.setTimeout(finish, fallbackMs);
+        return () => {
+            finished = true;
+            window.clearTimeout(timeoutId);
+            view.removeEventListener('transitionend', onEnd);
+        };
     }
 
     /* ---------- Apertura y regreso sin deformar la portada ---------- */
     function openView(trigger) {
-        if (isOpen || busy) return;
+        if (isOpen) return;
+        // A new click during the closing fade reverses it instead of being lost.
+        cancelViewFade();
+        busy = false;
         playerReturnContext = resolvePlayerReturnContext(trigger);
         const firstOpen = !hasOpenedOnce;
         const wasShownEarly = Boolean(window.__santilavaEarlyPlayerVisiblyOpen);
@@ -2654,7 +2663,7 @@ const onSiteDomReady = callback => {
                 el.close.focus({ preventScroll: true });
                 return;
             }
-            onViewFade(() => {
+            cancelViewFade = onViewFade(() => {
                 busy = false;
                 view.classList.remove('is-first-open');
                 el.close.focus({ preventScroll: true });
@@ -2670,19 +2679,21 @@ const onSiteDomReady = callback => {
             el.close.focus({ preventScroll: true });
             return;
         }
-        onViewFade(() => {
+        cancelViewFade = onViewFade(() => {
             busy = false;
             view.classList.remove('is-first-open');
             el.close.focus({ preventScroll: true });
         }, firstOpen ? 560 : 700);
         requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (!isOpen) return;
             view.classList.remove('is-opening');
             view.classList.add('is-open');
         }));
     }
 
     function closeView() {
-        if (!isOpen || busy) return;
+        if (!isOpen) return;
+        cancelViewFade();
         isOpen = false;
         busy = true;
         audioPlayIntent++;
@@ -2698,7 +2709,7 @@ const onSiteDomReady = callback => {
             busy = false;
         };
 
-        onViewFade(finish, reduceMotion.matches ? 40 : 520);
+        cancelViewFade = onViewFade(finish, reduceMotion.matches ? 40 : 520);
         view.classList.remove('is-open', 'is-opening');
         view.classList.add('is-closing');
         audio.pause();
