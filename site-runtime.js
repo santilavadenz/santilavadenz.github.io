@@ -2137,7 +2137,7 @@ const onSiteDomReady = callback => {
         },
         {
             title: 'Noir',
-            artist: 'Santilavadenz',
+            artist: 'anoufie',
             theme: 'noir',
             type: { en: 'Single', es: 'Sencillo', fr: 'Single', pt: 'Single' },
             date: { en: '10/16/2026', es: '16/10/2026', fr: '16/10/2026', pt: '16/10/2026' },
@@ -2151,10 +2151,7 @@ const onSiteDomReady = callback => {
                 pt: '“Uma interpretação íntima ao piano, com cada som em seu lugar.”'
             },
             concept: null,
-            details: [{
-                label: { en: 'Original composition', es: 'Composición original', fr: 'Composition originale', pt: 'Composição original' },
-                value: 'anoufie'
-            }],
+            details: [],
             links: {
                 spotify: 'https://open.spotify.com/track/1eTzjjAwd0fFj6xubePxAZ',
                 apple: 'https://music.apple.com/ar/album/noir-single/6820476868?i=6820477110',
@@ -2633,11 +2630,8 @@ const onSiteDomReady = callback => {
         const firstOpen = !hasOpenedOnce;
         const wasShownEarly = Boolean(window.__santilavaEarlyPlayerVisiblyOpen);
         hasOpenedOnce = true;
-        syncArtworkBackground();
-        TRACKS.forEach((_, trackIndex) => {
-            if (trackIndex !== index) prepareArtwork(trackIndex);
-        });
         busy = true;
+        view.classList.toggle('is-hero-entry', trigger === heroTrigger || Boolean(trigger?.closest?.('#hero')));
         view.classList.toggle('is-first-open', firstOpen);
         if (index !== 0) loadTrack(0);
         playAudio();
@@ -2653,21 +2647,27 @@ const onSiteDomReady = callback => {
         if (playerShell) playerShell.scrollTop = 0;
         view.setAttribute('aria-hidden', 'false');
         document.documentElement.classList.add('np-lock');
+        syncArtworkBackground();
+        window.requestAnimationFrame(() => {
+            TRACKS.forEach((_, trackIndex) => {
+                if (trackIndex !== index) prepareArtwork(trackIndex);
+            });
+        });
         if (wasShownEarly) {
             window.__santilavaEarlyPlayerVisiblyOpen = false;
             view.classList.remove('is-opening');
             view.classList.add('is-open');
             if (reduceMotion.matches) {
-                view.classList.remove('is-first-open');
+                view.classList.remove('is-first-open', 'is-hero-entry');
                 busy = false;
                 el.close.focus({ preventScroll: true });
                 return;
             }
             cancelViewFade = onViewFade(() => {
                 busy = false;
-                view.classList.remove('is-first-open');
+                view.classList.remove('is-first-open', 'is-hero-entry');
                 el.close.focus({ preventScroll: true });
-            }, firstOpen ? 560 : 700);
+            }, view.classList.contains('is-hero-entry') ? 190 : (firstOpen ? 560 : 700));
             return;
         }
 
@@ -2681,9 +2681,9 @@ const onSiteDomReady = callback => {
         }
         cancelViewFade = onViewFade(() => {
             busy = false;
-            view.classList.remove('is-first-open');
+            view.classList.remove('is-first-open', 'is-hero-entry');
             el.close.focus({ preventScroll: true });
-        }, firstOpen ? 560 : 700);
+        }, view.classList.contains('is-hero-entry') ? 190 : (firstOpen ? 560 : 700));
         requestAnimationFrame(() => requestAnimationFrame(() => {
             if (!isOpen) return;
             view.classList.remove('is-opening');
@@ -2702,7 +2702,7 @@ const onSiteDomReady = callback => {
 
         const store = $('partituras');
         const finish = () => {
-            view.classList.remove('is-open', 'is-opening', 'is-closing', 'is-playing');
+            view.classList.remove('is-open', 'is-opening', 'is-closing', 'is-playing', 'is-hero-entry');
             view.hidden = true;
             view.setAttribute('aria-hidden', 'true');
             document.documentElement.classList.remove('np-lock');
@@ -2758,8 +2758,16 @@ const onSiteDomReady = callback => {
     });
     const musicLaunchTriggers = [heroTrigger, navMusicTrigger, mobileMusicTrigger].filter(Boolean);
     musicLaunchTriggers.forEach(trigger => {
-        // Do not start playback on pointerdown: a touch may become a scroll.
-        trigger.addEventListener('click', () => { audio.preload = 'auto'; });
+        // Warm the initial source on intent, without starting playback on touch.
+        const warm = () => {
+            if (index === 0 && audio.preload !== 'auto') audio.preload = 'auto';
+        };
+        trigger.addEventListener('pointerenter', event => {
+            if (event.pointerType === 'mouse') warm();
+        }, { passive: true });
+        trigger.addEventListener('focus', warm, { once: true });
+        trigger.addEventListener('pointerdown', warm, { passive: true });
+        trigger.addEventListener('click', warm);
     });
     navMusicTrigger?.addEventListener('click', (e) => {
         e.preventDefault();

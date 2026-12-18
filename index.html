@@ -725,7 +725,7 @@
                 view.setAttribute('aria-hidden', 'false');
                 document.documentElement.classList.add('np-lock');
                 view.classList.remove('is-closing', 'is-open');
-                view.classList.add('is-first-open', 'is-opening');
+                view.classList.add('is-first-open', 'is-opening', 'is-hero-entry');
                 requestAnimationFrame(() => requestAnimationFrame(() => {
                     if (!window.__santilavaEarlyPlayerVisiblyOpen || view.hidden) return;
                     view.classList.remove('is-opening');

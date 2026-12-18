@@ -8604,3 +8604,43 @@ html[data-resource-constrained] #partituras .store-edge-light {
         will-change: auto !important;
     }
 }
+
+
+/* Listen Now retains its transparent surface in every interaction state. */
+#hero .hero-listen-trigger,
+#hero .hero-listen-trigger:link,
+#hero .hero-listen-trigger:visited,
+#hero .hero-listen-trigger:hover,
+#hero .hero-listen-trigger:focus,
+#hero .hero-listen-trigger:active {
+    background: transparent !important;
+    box-shadow: none !important;
+    color: rgba(244, 238, 226, .9) !important;
+}
+#np-view.is-hero-entry,
+#np-view.is-hero-entry .np-backdrop,
+#np-view.is-hero-entry .np-art {
+    transition-duration: 140ms !important;
+}
+
+/* Increase only the header wordmark, retaining its existing typography. */
+#navbar a.font-serif { font-size: clamp(1.2rem, 5vw, 1.45rem) !important; }
+@media (min-width: 768px) {
+    #navbar a.font-serif { font-size: clamp(1.48rem, 1.95vw, 1.65rem) !important; }
+}
+
+/* Keep the mobile player information above the device safe area. */
+@media (max-width: 767.98px) {
+    #np-view .np-body {
+        height: calc(100dvh - 4.5rem - env(safe-area-inset-top, 0px));
+    }
+    #np-view .np-kicker { bottom: calc(6.1rem + .65rem + env(safe-area-inset-bottom, 0px)) !important; }
+    #np-view .np-title { bottom: calc(3rem + .65rem + env(safe-area-inset-bottom, 0px)) !important; }
+    #np-view .np-artist { bottom: calc(1.65rem + .65rem + env(safe-area-inset-bottom, 0px)) !important; }
+    #np-view .np-linkblock { bottom: calc(1.35rem + .65rem + env(safe-area-inset-bottom, 0px)) !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+    #np-view.is-hero-entry,
+    #np-view.is-hero-entry .np-backdrop,
+    #np-view.is-hero-entry .np-art { transition-duration: .01ms !important; }
+}
