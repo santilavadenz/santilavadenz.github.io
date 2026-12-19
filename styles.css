@@ -8701,11 +8701,18 @@ html[data-resource-constrained] #partituras .store-edge-light {
 }
 
 
-/* On touch phones, do not use downstream sections as scroll anchors.
-   This prevents browser scroll compensation from moving the viewport when
-   deferred content or section layout settles during a reversed gesture. */
-@media (max-width: 767.98px) and (pointer: coarse) and (hover: none) {
-    #partituras, #sobre-mi, #contacto, #contacto + footer {
-        overflow-anchor: none;
+/* Use the same small viewport basis as Store when mobile browser chrome
+   changes size. Keep native scroll anchoring for section content. */
+@supports (height: 100svh) {
+    @media (max-width: 767.98px) and (pointer: coarse) and (hover: none) {
+        #partituras.store-panels-closed {
+            padding-bottom: clamp(8rem, calc(11svh + 2.5rem), 10rem) !important;
+        }
+        #partituras:not(.store-panels-closed) {
+            padding-bottom: clamp(1.5rem, 3svh, 2rem) !important;
+        }
+        #sobre-mi.story-section, #contacto.contact-section {
+            min-height: 100svh;
+        }
     }
 }
