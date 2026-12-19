@@ -8650,6 +8650,7 @@ html[data-resource-constrained] #partituras .store-edge-light {
 
 /* Mobile player header alignment and lower information spacing. */
 @media (max-width: 767.98px) {
+    #np-view { --np-info-bottom-offset: .9rem; }
     #np-view .np-top {
         align-items: center;
         padding-left: max(1.25rem, env(safe-area-inset-left, 0px));
@@ -8661,17 +8662,10 @@ html[data-resource-constrained] #partituras .store-edge-light {
         line-height: 1.2;
         white-space: nowrap;
     }
-    #np-view .np-back {
-        min-height: 2.75rem;
-        gap: .25rem;
-        font-size: .72rem;
-        letter-spacing: .09em;
-        line-height: 1.2;
-    }
-    #np-view .np-kicker { bottom: calc(6.1rem - .55rem + env(safe-area-inset-bottom, 0px)) !important; }
-    #np-view .np-title { bottom: calc(3rem - .55rem + env(safe-area-inset-bottom, 0px)) !important; }
-    #np-view .np-artist { bottom: calc(1.65rem - .55rem + env(safe-area-inset-bottom, 0px)) !important; }
-    #np-view .np-linkblock { bottom: calc(1.35rem - .55rem + env(safe-area-inset-bottom, 0px)) !important; }
+    #np-view .np-kicker { bottom: calc(6.1rem - var(--np-info-bottom-offset) + env(safe-area-inset-bottom, 0px)) !important; }
+    #np-view .np-title { bottom: calc(3rem - var(--np-info-bottom-offset) + env(safe-area-inset-bottom, 0px)) !important; }
+    #np-view .np-artist { bottom: calc(1.65rem - var(--np-info-bottom-offset) + env(safe-area-inset-bottom, 0px)) !important; }
+    #np-view .np-linkblock { bottom: calc(1.35rem - var(--np-info-bottom-offset) + env(safe-area-inset-bottom, 0px)) !important; }
 }
 
 @media (max-width: 340px) {
