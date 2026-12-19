@@ -2223,13 +2223,49 @@ const onSiteDomReady = callback => {
     const mobilePlayer = window.matchMedia('(max-width: 767px)');
     const mobileBuffers = new Map();
     let mobileContext = null;
+    let resumeMobileOnReturn = false;
+
+    // iOS can suspend or interrupt a Web Audio context while the page is
+    // backgrounded. Preserve the track position and release pending plays.
+    function suspendMobilePlayback(remember) {
+        if (!mobilePlayer.matches) return;
+        const active = !audio.paused || playRequestPending;
+        if (remember && active && isOpen) resumeMobileOnReturn = true;
+        if (!remember) resumeMobileOnReturn = false;
+        if (!active) return;
+        ++audioPlayIntent;
+        playRequestPending = false;
+        audio.pause();
+        updatePlayUi();
+    }
+
+    function recoverMobilePlayback() {
+        if (!mobilePlayer.matches || document.hidden || !isOpen || !resumeMobileOnReturn) return;
+        // A suspended context may need a fresh user gesture on Safari.
+        // Leave the player paused until it is running or the user presses Play.
+        if (audio.__santilavaIsBuffered?.() && mobileContext?.state !== 'running') return;
+        resumeMobileOnReturn = false;
+        playAudio();
+    }
+
+    function onMobileContextStateChange() {
+        if (!mobilePlayer.matches || !mobileContext) return;
+        if (mobileContext.state === 'running') {
+            recoverMobilePlayback();
+        } else if (audio.__santilavaIsBuffered?.() && !audio.paused) {
+            suspendMobilePlayback(true);
+        }
+    }
+
     function getMobileContext() {
         if (!mobilePlayer.matches) return null;
         if (!mobileContext) {
             const AudioContextClass = window.AudioContext || window.webkitAudioContext;
             if (!AudioContextClass) return null;
-            try { mobileContext = new AudioContextClass({ latencyHint: 'interactive' }); }
-            catch { return null; }
+            try {
+                mobileContext = new AudioContextClass({ latencyHint: 'interactive' });
+                mobileContext.addEventListener('statechange', onMobileContextStateChange);
+            } catch { return null; }
         }
         return mobileContext;
     }
@@ -2307,8 +2343,15 @@ const onSiteDomReady = callback => {
                 const buffer = mobileBuffers.get(trackIndex);
                 // Resume on the original user gesture even if decoding has
                 // not finished yet, so later switches can start immediately.
-                if (context?.state === 'suspended') void context.resume().catch(() => {});
-                if (!context || !buffer || (!mobilePlayer.matches && !buffered)) return nativePlay();
+                const resume = context && context.state !== 'running' && context.state !== 'closed'
+                    ? context.resume() : null;
+                if (resume) void resume.catch(() => {});
+                if (context?.state === 'closed' && buffered) {
+                    stopNode();
+                    buffered = false;
+                    try { descriptors.currentTime.set.call(media, offset); } catch {}
+                }
+                if (!context || context.state === 'closed' || !buffer || (!mobilePlayer.matches && !buffered)) return nativePlay();
                 if (buffered && !paused) return Promise.resolve();
                 if (!buffered) {
                     nativePause();
@@ -2322,6 +2365,7 @@ const onSiteDomReady = callback => {
                 const request = ++intent;
                 const begin = () => {
                     if (request !== intent || paused) throw new DOMException('Playback cancelled', 'AbortError');
+                    if (context.state !== 'running') throw new Error('Audio context interrupted');
                     startNode();
                     emit('play');
                     emit('playing');
@@ -2330,10 +2374,17 @@ const onSiteDomReady = callback => {
                     try { begin(); return Promise.resolve(); }
                     catch (error) { paused = true; stopNode(); return Promise.reject(error); }
                 }
-                return context.resume().then(begin).catch(error => {
-                    if (request === intent) { paused = true; stopNode(); }
-                    throw error;
+                // Safari may leave resume() pending after an interruption.
+                // Bound only this recovery path so a new tap can always retry.
+                let timeout;
+                const deadline = new Promise((_, reject) => {
+                    timeout = window.setTimeout(() => reject(new Error('Audio resume pending')), 1800);
                 });
+                return Promise.race([resume || Promise.reject(new Error('Audio unavailable')), deadline])
+                    .then(begin).catch(error => {
+                        if (request === intent) { paused = true; stopNode(); emit('pause'); }
+                        throw error;
+                    }).finally(() => window.clearTimeout(timeout));
             } },
             pause: { configurable: true, value: () => {
                 if (!buffered) { nativePause(); return; }
@@ -2348,6 +2399,7 @@ const onSiteDomReady = callback => {
         try {
             Object.defineProperties(media, props);
             media.__santilavaMobileTransport = true;
+            media.__santilavaIsBuffered = () => buffered;
             media.addEventListener('volumechange', () => {
                 if (gain) gain.gain.value = media.muted ? 0 : media.volume;
             });
@@ -2712,6 +2764,7 @@ const onSiteDomReady = callback => {
     }
 
     function playAudio() {
+        if (mobilePlayer.matches) resumeMobileOnReturn = false;
         if (!audio.paused || playRequestPending) return;
         const intent = ++audioPlayIntent;
         playRequestPending = true;
@@ -2835,6 +2888,21 @@ const onSiteDomReady = callback => {
     }
     bindTrackMedia(audio);
     installMobileTransport(audio, 0);
+    // Do not leave a suspended source playing behind another app. Platform
+    // links keep their original destinations and require a fresh Play on return.
+    if (mobilePlayer.matches) {
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) suspendMobilePlayback(true);
+            else recoverMobilePlayback();
+        });
+        window.addEventListener('pagehide', () => suspendMobilePlayback(true));
+        window.addEventListener('pageshow', recoverMobilePlayback);
+        el.links.addEventListener('click', event => {
+            if (event.target instanceof Element && event.target.closest('a[data-platform]')) {
+                suspendMobilePlayback(false);
+            }
+        }, true);
+    }
     function onViewFade(callback, fallbackMs) {
         let finished = false;
         let timeoutId;
@@ -2929,6 +2997,7 @@ const onSiteDomReady = callback => {
     }
 
     function closeView() {
+        if (mobilePlayer.matches) resumeMobileOnReturn = false;
         if (!isOpen) return;
         cancelViewFade();
         isOpen = false;
