@@ -8699,3 +8699,13 @@ html[data-resource-constrained] #partituras .store-edge-light {
 @media (prefers-reduced-motion: reduce) {
     #partituras .store-header.reveal-on-scroll { transition: none !important; }
 }
+
+
+/* On touch phones, do not use downstream sections as scroll anchors.
+   This prevents browser scroll compensation from moving the viewport when
+   deferred content or section layout settles during a reversed gesture. */
+@media (max-width: 767.98px) and (pointer: coarse) and (hover: none) {
+    #partituras, #sobre-mi, #contacto, #contacto + footer {
+        overflow-anchor: none;
+    }
+}

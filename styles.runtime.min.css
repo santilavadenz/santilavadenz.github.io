@@ -1110,3 +1110,5 @@ iframe{max-width:100%}.aspect-square,
 @media (prefers-reduced-motion: reduce) {
     #partituras .store-header.reveal-on-scroll { transition: none !important; }
 }
+
+@media (max-width:767.98px) and (pointer:coarse) and (hover:none){#partituras,#sobre-mi,#contacto,#contacto+footer{overflow-anchor:none}}
