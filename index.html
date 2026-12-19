@@ -1236,6 +1236,14 @@
             #hero h1 { font-size: clamp(2.4rem, 7vw, 4rem); margin-bottom: .75rem; }
             #hero p { margin-bottom: 1rem; }
         }
+        /* Keep the mobile Hero height stable as browser toolbars change. */
+        @media (max-width: 767.98px) and (pointer: coarse) and (hover: none),
+               (max-width: 1024px) and (max-height: 600px) and (orientation: landscape) and (pointer: coarse) and (hover: none) {
+            #hero {
+                min-height: 100vh !important;
+                min-height: 100svh !important;
+            }
+        }
         @media (prefers-reduced-motion: reduce) {
             #hero .animate-fade-in-up { animation: none; opacity: 1; transform: none; }
         }
