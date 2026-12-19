@@ -1073,3 +1073,9 @@ iframe{max-width:100%}.aspect-square,
         }
     }
 }
+
+/* Expanding Store panels must not become the browser's scroll anchor.
+   Leave native anchoring enabled for the rest of the document. */
+#partituras .store-accordion-panel {
+    overflow-anchor: none;
+}

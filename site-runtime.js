@@ -1229,6 +1229,7 @@ const onSiteDomReady = callback => {
         let activeNavigationReveal = null;
         let scrollRequestId = 0;
         let navigationInFlight = false;
+        let storeNavigationInFlight = false;
 
         const restoreActiveScrollBehavior = () => {
             if (!activeScrollBehavior) return;
@@ -1246,6 +1247,7 @@ const onSiteDomReady = callback => {
 
         const cancelSectionScroll = () => {
             navigationInFlight = false;
+            storeNavigationInFlight = false;
             scrollRequestId += 1;
             if (activeScrollFrame !== null) {
                 window.cancelAnimationFrame(activeScrollFrame);
@@ -1355,6 +1357,7 @@ const onSiteDomReady = callback => {
             const target = storeStartTarget || requestedTarget;
             if (!target) return;
             navigationInFlight = true;
+            storeNavigationInFlight = Boolean(storeStartTarget);
             const destinationTheme = navigationThemeForHref(href);
             setNavigationState(destinationTheme);
             if (navigationTransition && destinationTheme && navigationTransition.dataset.theme !== destinationTheme) {
@@ -1418,6 +1421,7 @@ const onSiteDomReady = callback => {
             if (duration === 0 || Math.abs(distance) < 1) {
                 window.scrollTo(0, destination);
                 navigationInFlight = false;
+                storeNavigationInFlight = false;
                 if (originalScrollBehavior) {
                     root.style.setProperty('scroll-behavior', originalScrollBehavior, originalScrollBehaviorPriority);
                 } else {
@@ -1452,6 +1456,7 @@ const onSiteDomReady = callback => {
                     window.scrollTo(0, destination);
                     activeScrollFrame = null;
                     navigationInFlight = false;
+                    storeNavigationInFlight = false;
                     restoreActiveScrollBehavior();
                     if (activeNavigationReveal) {
                         activeNavigationReveal.classList.remove('mobile-navigation-target');
@@ -1525,6 +1530,21 @@ const onSiteDomReady = callback => {
             };
             activeScrollFrame = window.requestAnimationFrame(animateScroll);
         };
+
+        // A manual gesture takes precedence over the animated trip to Store.
+        // Otherwise its next frame can pull the page back after the user scrolls.
+        const interruptStoreNavigation = () => {
+            if (storeNavigationInFlight) cancelSectionScroll();
+        };
+        window.addEventListener('wheel', interruptStoreNavigation, { passive: true, capture: true });
+        window.addEventListener('touchstart', interruptStoreNavigation, { passive: true, capture: true });
+        window.addEventListener('pointerdown', interruptStoreNavigation, { passive: true, capture: true });
+        window.addEventListener('keydown', event => {
+            if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key)) {
+                interruptStoreNavigation();
+            }
+        }, true);
+        document.getElementById('partituras')?.addEventListener('click', interruptStoreNavigation, true);
 
         window.addEventListener('santilava:store-viewport', event => {
             scrollStoreViewport(event.detail?.mode, event.detail?.panelId || null);
@@ -3207,7 +3227,6 @@ const onSiteDomReady = callback => {
     const mobileStoreMode = window.matchMedia('(max-width: 767.98px)');
 
     const panelMotions = new WeakMap();
-    let storeScrollAnchorOriginal = null;
     let mobileStoreReservedHeight = null;
     let mobileStoreHeaderTargetOffset = null;
     let mobileStoreCloseCleanup = null;
@@ -3251,26 +3270,6 @@ const onSiteDomReady = callback => {
                 : slide.dataset.songTheme === activeTheme || slide === slides[slides.length - 1];
             prioritizeStoreImages(slide, isCurrent ? 'high' : 'low');
         });
-    }
-
-    function suspendStoreScrollAnchoring() {
-        if (storeScrollAnchorOriginal) return;
-        const anchorStyles = [document.documentElement.style, document.body.style];
-        storeScrollAnchorOriginal = anchorStyles.map(style => ({
-            style,
-            value: style.getPropertyValue('overflow-anchor'),
-            priority: style.getPropertyPriority('overflow-anchor')
-        }));
-        anchorStyles.forEach(style => style.setProperty('overflow-anchor', 'none', 'important'));
-    }
-
-    function restoreStoreScrollAnchoring() {
-        if (!storeScrollAnchorOriginal) return;
-        storeScrollAnchorOriginal.forEach(({ style, value, priority }) => {
-            if (value) style.setProperty('overflow-anchor', value, priority);
-            else style.removeProperty('overflow-anchor');
-        });
-        storeScrollAnchorOriginal = null;
     }
 
     function anchorStoreHeaderAtCurrentPosition(previousSectionOffset) {
@@ -3561,7 +3560,6 @@ const onSiteDomReady = callback => {
                 restoreStoreHeaderPosition();
                 mobileStoreHeaderTargetOffset = null;
                 mobileStoreReservedHeight = null;
-                restoreStoreScrollAnchoring();
             };
             const onTransitionEnd = event => {
                 if (event.target === storeSection && event.propertyName === 'min-height') finishCloseLayout();
@@ -3577,7 +3575,6 @@ const onSiteDomReady = callback => {
         }
         storeSection?.classList.add('store-panels-closed');
         restoreStoreHeaderPosition();
-        restoreStoreScrollAnchoring();
     }
 
     if (desiredPanel) {
@@ -3618,7 +3615,6 @@ const onSiteDomReady = callback => {
                 ? storeSection.querySelector('.store-header').getBoundingClientRect().top - storeSection.getBoundingClientRect().top
                 : null;
             if (isSectionSwitch) prepareStorePanelSwitch(previousPanel, requestedPanel);
-            suspendStoreScrollAnchoring();
             desiredPanel = requestedPanel;
             categoryButtons.forEach(otherButton => {
                 otherButton.setAttribute('aria-expanded', String(
@@ -3656,10 +3652,7 @@ const onSiteDomReady = callback => {
 
             Promise.all(panelTransitions).then(() => {
                 if (desiredPanel !== requestedPanel) return;
-                if (requestedPanel) {
-                    restoreStorePanelSwitchLayout();
-                    restoreStoreScrollAnchoring();
-                }
+                if (requestedPanel) restoreStorePanelSwitchLayout();
                 else finishStoreClose();
             });
         });
