@@ -2224,26 +2224,33 @@ const onSiteDomReady = callback => {
     const mobileBuffers = new Map();
     let mobileContext = null;
     let resumeMobileOnReturn = false;
-
-    // iOS can suspend or interrupt a Web Audio context while the page is
-    // backgrounded. Preserve the track position and release pending plays.
+    let mobilePlaybackWanted = false;
+    let mobileContextWasInterrupted = false;
+    // A browser may pause native media or interrupt Web Audio before it
+    // delivers visibilitychange. Keep user intent independently of that
+    // transient state, and invalidate any recovery when the user acts.
     function suspendMobilePlayback(remember) {
         if (!mobilePlayer.matches) return;
-        const active = !audio.paused || playRequestPending;
+        const active = !audio.paused || playRequestPending || mobilePlaybackWanted;
+        if (remember && active && mobileContext) mobileContextWasInterrupted = true;
         if (remember && active && isOpen) resumeMobileOnReturn = true;
-        if (!remember) resumeMobileOnReturn = false;
+        if (!remember) {
+            resumeMobileOnReturn = false;
+            mobilePlaybackWanted = false;
+        }
         if (!active) return;
         ++audioPlayIntent;
         playRequestPending = false;
-        audio.pause();
+        // Fade a buffered source briefly when the device is still running.
+        audio.pause(true);
         updatePlayUi();
     }
 
     function recoverMobilePlayback() {
         if (!mobilePlayer.matches || document.hidden || !isOpen || !resumeMobileOnReturn) return;
-        // A suspended context may need a fresh user gesture on Safari.
-        // Leave the player paused until it is running or the user presses Play.
-        if (audio.__santilavaIsBuffered?.() && mobileContext?.state !== 'running') return;
+        // A running context can still have a silent or frozen output device
+        // after unlock. Use the original native media source for this track.
+        audio.__santilavaUseNativeAfterInterruption?.();
         resumeMobileOnReturn = false;
         playAudio();
     }
@@ -2254,6 +2261,7 @@ const onSiteDomReady = callback => {
             recoverMobilePlayback();
         } else if (audio.__santilavaIsBuffered?.() && !audio.paused) {
             suspendMobilePlayback(true);
+            if (!document.hidden) recoverMobilePlayback();
         }
     }
 
@@ -2287,8 +2295,28 @@ const onSiteDomReady = callback => {
         const clock = () => buffered && !paused && mobileContext
             ? Math.min(mobileBuffers.get(trackIndex).duration, offset + mobileContext.currentTime - started)
             : offset;
-        const stopNode = () => {
+        let nativeAfterInterruption = false;
+        const stopNode = (fade = false) => {
             if (ticker) { window.clearInterval(ticker); ticker = 0; }
+            if (fade && source && gain && mobileContext?.state === 'running') {
+                const oldSource = source, oldGain = gain;
+                source = null;
+                gain = null;
+                try {
+                    const now = mobileContext.currentTime;
+                    oldGain.gain.cancelScheduledValues(now);
+                    oldGain.gain.setValueAtTime(oldGain.gain.value, now);
+                    oldGain.gain.linearRampToValueAtTime(0, now + 0.012);
+                    oldSource.onended = () => { oldSource.disconnect(); oldGain.disconnect(); };
+                    oldSource.stop(now + 0.013);
+                    return;
+                } catch {
+                    try { oldSource.stop(); } catch {}
+                    oldSource.disconnect();
+                    oldGain.disconnect();
+                    return;
+                }
+            }
             if (source) {
                 source.onended = null;
                 try { source.stop(); } catch {}
@@ -2339,6 +2367,11 @@ const onSiteDomReady = callback => {
                 }
             },
             play: { configurable: true, value: () => {
+                if (nativeAfterInterruption || (mobileContextWasInterrupted && mobileContext?.state !== 'running')) {
+                    media.__santilavaUseNativeAfterInterruption?.();
+                    nativeAfterInterruption = true;
+                    return nativePlay();
+                }
                 const context = buffered ? mobileContext : getMobileContext();
                 const buffer = mobileBuffers.get(trackIndex);
                 // Resume on the original user gesture even if decoding has
@@ -2386,13 +2419,14 @@ const onSiteDomReady = callback => {
                         throw error;
                     }).finally(() => window.clearTimeout(timeout));
             } },
-            pause: { configurable: true, value: () => {
+            pause: { configurable: true, value: (interruption = false) => {
+                if (!interruption && media === audio && mobilePlayer.matches) mobilePlaybackWanted = false;
                 if (!buffered) { nativePause(); return; }
                 if (paused) return;
                 offset = clock();
                 paused = true;
                 ++intent;
-                stopNode();
+                stopNode(interruption);
                 emit('pause');
             } }
         };
@@ -2400,6 +2434,24 @@ const onSiteDomReady = callback => {
             Object.defineProperties(media, props);
             media.__santilavaMobileTransport = true;
             media.__santilavaIsBuffered = () => buffered;
+            media.__santilavaUseNativeAfterInterruption = () => {
+                if (!buffered) return;
+                const position = clock();
+                stopNode();
+                buffered = false;
+                nativeAfterInterruption = true;
+                paused = true;
+                ended = false;
+                offset = position;
+                // Setting currentTime before metadata is available is supported
+                // by many browsers; retry on metadata if the browser rejects it.
+                try { descriptors.currentTime.set.call(media, position); }
+                catch {
+                    media.addEventListener('loadedmetadata', () => {
+                        try { descriptors.currentTime.set.call(media, position); } catch {}
+                    }, { once: true });
+                }
+            };
             media.addEventListener('volumechange', () => {
                 if (gain) gain.gain.value = media.muted ? 0 : media.volume;
             });
@@ -2764,7 +2816,10 @@ const onSiteDomReady = callback => {
     }
 
     function playAudio() {
-        if (mobilePlayer.matches) resumeMobileOnReturn = false;
+        if (mobilePlayer.matches) {
+            resumeMobileOnReturn = false;
+            mobilePlaybackWanted = true;
+        }
         if (!audio.paused || playRequestPending) return;
         const intent = ++audioPlayIntent;
         playRequestPending = true;
@@ -2776,6 +2831,7 @@ const onSiteDomReady = callback => {
             }).catch(() => {
                 if (intent !== audioPlayIntent) return;
                 playRequestPending = false;
+                if (mobilePlayer.matches) mobilePlaybackWanted = false;
                 if (audio.src !== requestedSrc) return;
                 view.classList.add('np-audio-blocked');
                 updatePlayUi();
@@ -2787,6 +2843,10 @@ const onSiteDomReady = callback => {
 
     function togglePlay() {
         if (playRequestPending || !audio.paused) {
+            if (mobilePlayer.matches) {
+                resumeMobileOnReturn = false;
+                mobilePlaybackWanted = false;
+            }
             audioPlayIntent++;
             playRequestPending = false;
             audio.pause();
@@ -2877,6 +2937,7 @@ const onSiteDomReady = callback => {
             updatePlayUi();
         });
         on('ended', () => {
+            if (mobilePlayer.matches) mobilePlaybackWanted = false;
             if (index + 1 < TRACKS.length) selectTrack(index + 1, true);
             else updatePlayUi();
         });
@@ -2897,6 +2958,10 @@ const onSiteDomReady = callback => {
         });
         window.addEventListener('pagehide', () => suspendMobilePlayback(true));
         window.addEventListener('pageshow', recoverMobilePlayback);
+        // Chromium may freeze and later resume a background tab. These
+        // events are optional; visibilitychange/pageshow cover other engines.
+        document.addEventListener('freeze', () => suspendMobilePlayback(true));
+        document.addEventListener('resume', recoverMobilePlayback);
         el.links.addEventListener('click', event => {
             if (event.target instanceof Element && event.target.closest('a[data-platform]')) {
                 suspendMobilePlayback(false);
@@ -2997,7 +3062,10 @@ const onSiteDomReady = callback => {
     }
 
     function closeView() {
-        if (mobilePlayer.matches) resumeMobileOnReturn = false;
+        if (mobilePlayer.matches) {
+            resumeMobileOnReturn = false;
+            mobilePlaybackWanted = false;
+        }
         if (!isOpen) return;
         cancelViewFade();
         isOpen = false;
