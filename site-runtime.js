@@ -3227,9 +3227,6 @@ const onSiteDomReady = callback => {
     const mobileStoreMode = window.matchMedia('(max-width: 767.98px)');
 
     const panelMotions = new WeakMap();
-    let mobileStoreReservedHeight = null;
-    let mobileStoreHeaderTargetOffset = null;
-    let mobileStoreCloseCleanup = null;
     let desiredPanel = panels.find(panel => !panel.hidden && panel.classList.contains('is-expanded')) || null;
 
     function prioritizeStoreImages(container, priority = 'high') {
@@ -3272,29 +3269,19 @@ const onSiteDomReady = callback => {
         });
     }
 
-    function anchorStoreHeaderAtCurrentPosition(previousSectionOffset) {
-        const header = storeSection?.querySelector('.store-header');
-        const content = storeSection?.querySelector('.store-content');
-        if (!header || !content || !storeSection) return;
-        if (mobileStoreMode.matches) {
-            storeSection.classList.add('store-header-anchored');
-            const sectionTop = storeSection.getBoundingClientRect().top;
-            const currentHeaderOffset = header.getBoundingClientRect().top - sectionTop;
-            const currentContentMargin = parseFloat(window.getComputedStyle(content).marginTop || '0') || 0;
-            const correctedContentMargin = currentContentMargin + previousSectionOffset - currentHeaderOffset;
-            storeSection.style.setProperty('--store-header-offset', `${correctedContentMargin}px`);
-            return;
-        }
-        const naturalTop = parseFloat(window.getComputedStyle(storeSection).paddingTop || '0')
-            + parseFloat(window.getComputedStyle(content).marginTop || '0')
-            + parseFloat(window.getComputedStyle(header).marginTop || '0');
-        storeSection.style.setProperty('--store-header-offset', `${previousSectionOffset - naturalTop}px`);
-        storeSection.classList.add('store-header-anchored');
-    }
-
-    function restoreStoreHeaderPosition() {
-        storeSection?.classList.remove('store-header-anchored');
-        storeSection?.style.removeProperty('--store-header-offset');
+    // The header's closed-state centering is independent of the expanding panels.
+    // Measure only when its own dimensions change, never during scroll or motion.
+    const storeHeader = storeSection?.querySelector('.store-header');
+    if (storeHeader) {
+        const updateHeaderHeight = () => {
+            const height = `${storeHeader.offsetHeight}px`;
+            if (storeSection.style.getPropertyValue('--store-header-height') !== height) {
+                storeSection.style.setProperty('--store-header-height', height);
+            }
+        };
+        updateHeaderHeight();
+        if ('ResizeObserver' in window) new ResizeObserver(updateHeaderHeight).observe(storeHeader);
+        else window.addEventListener('resize', updateHeaderHeight, { passive: true });
     }
 
     function cancelPanelMotion(panel) {
@@ -3375,45 +3362,6 @@ const onSiteDomReady = callback => {
         });
     }
 
-    const panelExitPosition = new WeakMap();
-    function positionPanelForExit(panel) {
-        if (!storeSection || panelExitPosition.has(panel)) return;
-        const panelRect = panel.getBoundingClientRect();
-        // Each panel has a different layout parent (Sheet Music is inside the
-        // stage; Audio and Video are direct Store children). Anchor an
-        // outgoing panel to its own containing block so switching never snaps it.
-        const containingBlock = panel.offsetParent || panel.parentElement || storeSection;
-        const layoutRect = containingBlock.getBoundingClientRect();
-        const scrollTop = containingBlock === document.documentElement
-            ? document.documentElement.scrollTop
-            : containingBlock.scrollTop;
-        const scrollLeft = containingBlock === document.documentElement
-            ? document.documentElement.scrollLeft
-            : containingBlock.scrollLeft;
-        panelExitPosition.set(panel, {
-            position: panel.style.position,
-            top: panel.style.top,
-            left: panel.style.left,
-            width: panel.style.width,
-            zIndex: panel.style.zIndex
-        });
-        panel.style.position = 'absolute';
-        panel.style.top = `${panelRect.top - layoutRect.top - containingBlock.clientTop + scrollTop}px`;
-        panel.style.left = `${panelRect.left - layoutRect.left - containingBlock.clientLeft + scrollLeft}px`;
-        panel.style.width = `${panelRect.width}px`;
-        panel.style.zIndex = '1';
-    }
-
-    function restorePanelFlow(panel) {
-        const previous = panelExitPosition.get(panel);
-        if (!previous) return;
-        Object.entries(previous).forEach(([property, value]) => {
-            if (value) panel.style[property] = value;
-            else panel.style.removeProperty(property.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`));
-        });
-        panelExitPosition.delete(panel);
-    }
-
     function expandPanel(panel, isSectionSwitch = false) {
         if (!panel.hidden && panel.classList.contains('is-expanded') && panel.classList.contains('is-open')) {
             return Promise.resolve(true);
@@ -3422,7 +3370,6 @@ const onSiteDomReady = callback => {
         const reversingClose = !panel.hidden && panel.classList.contains('is-closing');
         const startingHeight = panel.hidden ? 0 : panel.getBoundingClientRect().height;
         const startingOpacity = panel.hidden ? '0' : window.getComputedStyle(panel).opacity;
-        restorePanelFlow(panel);
         cancelPanelMotion(panel);
         panel.hidden = false;
         panel.classList.remove('is-expanded', 'is-open', 'is-entering', 'is-closing', 'is-section-switch', 'is-reversing');
@@ -3471,110 +3418,8 @@ const onSiteDomReady = callback => {
         return 'sheet';
     }
 
-    function getPanelFlowSlot(panel) {
-        const stage = panel?.closest('[data-store-panel-stage]');
-        return stage && stage.parentElement === storeSection ? stage : panel;
-    }
-
-    function getVerticalMargins(element) {
-        const style = window.getComputedStyle(element);
-        return (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
-    }
-
-    function measurePanelFlowHeight(panel) {
-        const slot = getPanelFlowSlot(panel);
-        if (!panel || !slot) return 0;
-
-        const wasHidden = panel.hidden;
-        const originalStyle = panel.getAttribute('style');
-        panel.hidden = false;
-        panel.style.position = 'relative';
-        panel.style.height = 'auto';
-        panel.style.maxHeight = 'none';
-        panel.style.opacity = '0';
-        panel.style.visibility = 'hidden';
-        panel.style.overflow = 'visible';
-        panel.style.transition = 'none';
-        // All categories share one grid cell. Measuring the grid would include
-        // the outgoing panel and overestimate the incoming category's height.
-        const height = panel.getBoundingClientRect().height;
-        panel.hidden = wasHidden;
-        if (originalStyle === null) panel.removeAttribute('style');
-        else panel.setAttribute('style', originalStyle);
-        return height + getVerticalMargins(slot);
-    }
-
-    function reserveMobileStoreOpenHeight() {
-        // The open panel already supplies its own height. Reserving the tallest
-        // category here leaves a large empty gap before My Story on small phones.
-    }
-
-    function prepareStorePanelSwitch(previousPanel, requestedPanel) {
-        if (!storeSection || !previousPanel || !requestedPanel) return;
-
-        const startHeight = storeSection.getBoundingClientRect().height;
-        const previousSlot = getPanelFlowSlot(previousPanel);
-        const previousContribution = previousSlot.getBoundingClientRect().height + getVerticalMargins(previousSlot);
-        const nextContribution = measurePanelFlowHeight(requestedPanel);
-        const targetHeight = Math.max(0, startHeight - previousContribution + nextContribution);
-
-        storeSection.classList.add('store-panel-switching');
-        storeSection.style.minHeight = `${startHeight}px`;
-        void storeSection.offsetHeight;
-        window.requestAnimationFrame(() => {
-            if (storeSection.classList.contains('store-panel-switching')) {
-                storeSection.style.minHeight = `${targetHeight}px`;
-            }
-        });
-    }
-
-    function restoreStorePanelSwitchLayout() {
-        if (!storeSection) return;
-        storeSection.classList.remove('store-panel-switching');
-        if (mobileStoreMode.matches && mobileStoreReservedHeight !== null) {
-            storeSection.style.minHeight = `${mobileStoreReservedHeight}px`;
-            return;
-        }
-        storeSection.style.removeProperty('min-height');
-    }
-
     function finishStoreClose() {
-        if (desiredPanel) return;
-        restoreStorePanelSwitchLayout();
-        if (mobileStoreMode.matches && mobileStoreReservedHeight !== null && storeSection) {
-            storeSection.classList.add('store-panels-closed');
-            if (mobileStoreHeaderTargetOffset !== null) {
-                anchorStoreHeaderAtCurrentPosition(mobileStoreHeaderTargetOffset);
-            }
-            storeSection.style.removeProperty('min-height');
-
-            let fallback = 0;
-            const clearCloseWait = () => {
-                storeSection.removeEventListener('transitionend', onTransitionEnd);
-                window.clearTimeout(fallback);
-                if (mobileStoreCloseCleanup === clearCloseWait) mobileStoreCloseCleanup = null;
-            };
-            const finishCloseLayout = () => {
-                clearCloseWait();
-                if (desiredPanel) return;
-                restoreStoreHeaderPosition();
-                mobileStoreHeaderTargetOffset = null;
-                mobileStoreReservedHeight = null;
-            };
-            const onTransitionEnd = event => {
-                if (event.target === storeSection && event.propertyName === 'min-height') finishCloseLayout();
-            };
-            storeSection.addEventListener('transitionend', onTransitionEnd);
-            const transitionTimes = window.getComputedStyle(storeSection).transitionDuration.split(',').map(value => {
-                const duration = parseFloat(value) || 0;
-                return value.trim().endsWith('ms') ? duration : duration * 1000;
-            });
-            fallback = window.setTimeout(finishCloseLayout, Math.max(40, ...transitionTimes) + 80);
-            mobileStoreCloseCleanup = clearCloseWait;
-            return;
-        }
-        storeSection?.classList.add('store-panels-closed');
-        restoreStoreHeaderPosition();
+        if (!desiredPanel) storeSection?.classList.add('store-panels-closed');
     }
 
     if (desiredPanel) {
@@ -3586,7 +3431,6 @@ const onSiteDomReady = callback => {
         storeSection.dataset.storeActive = panelSectionName(desiredPanel);
         storeSection.classList.toggle('store-video-panel-active', desiredPanel?.id === 'videos');
         storeSection.classList.toggle('store-panels-closed', !desiredPanel);
-        if (desiredPanel && mobileStoreMode.matches) reserveMobileStoreOpenHeight();
     }
     categoryButtons.forEach(button => {
         button.setAttribute('aria-expanded', String(
@@ -3599,22 +3443,7 @@ const onSiteDomReady = callback => {
             const previousPanel = desiredPanel;
             const requestedPanel = previousPanel === panel ? null : panel;
             if (requestedPanel) prepareStorePanelImages(requestedPanel);
-            if (requestedPanel && mobileStoreMode.matches && mobileStoreCloseCleanup) {
-                mobileStoreCloseCleanup();
-                storeSection.classList.remove('store-panels-closed');
-                if (mobileStoreReservedHeight !== null) {
-                    storeSection.style.minHeight = `${mobileStoreReservedHeight}px`;
-                }
-                if (mobileStoreHeaderTargetOffset !== null) {
-                    anchorStoreHeaderAtCurrentPosition(mobileStoreHeaderTargetOffset);
-                }
-            }
             const isSectionSwitch = Boolean(previousPanel && requestedPanel && previousPanel !== requestedPanel);
-            const shouldAnchorHeader = Boolean(requestedPanel && !previousPanel && !storeSection?.classList.contains('store-header-anchored'));
-            const previousHeaderSectionOffset = shouldAnchorHeader
-                ? storeSection.querySelector('.store-header').getBoundingClientRect().top - storeSection.getBoundingClientRect().top
-                : null;
-            if (isSectionSwitch) prepareStorePanelSwitch(previousPanel, requestedPanel);
             desiredPanel = requestedPanel;
             categoryButtons.forEach(otherButton => {
                 otherButton.setAttribute('aria-expanded', String(
@@ -3626,11 +3455,6 @@ const onSiteDomReady = callback => {
                 storeSection.dataset.storeActive = panelSectionName(requestedPanel);
                 storeSection.classList.toggle('store-video-panel-active', requestedPanel?.id === 'videos');
                 if (requestedPanel) storeSection.classList.remove('store-panels-closed');
-                if (shouldAnchorHeader) {
-                    if (mobileStoreMode.matches) mobileStoreHeaderTargetOffset = previousHeaderSectionOffset;
-                    anchorStoreHeaderAtCurrentPosition(previousHeaderSectionOffset);
-                }
-                if (requestedPanel && mobileStoreMode.matches) reserveMobileStoreOpenHeight();
             }
             // La entrada original del destino y la salida del panel previo
             // corren a la vez; en serie, el cambio duraba dos ciclos completos.
@@ -3639,21 +3463,15 @@ const onSiteDomReady = callback => {
                 if (candidate === requestedPanel) {
                     panelTransitions.push(expandPanel(candidate, isSectionSwitch));
                 } else if (!candidate.hidden) {
-                    if (requestedPanel) {
-                        positionPanelForExit(candidate);
-                        panelTransitions.push(collapsePanel(candidate, isSectionSwitch).then(() => {
-                            restorePanelFlow(candidate);
-                        }));
-                    } else {
-                        panelTransitions.push(collapsePanel(candidate, false));
-                    }
+                    // Both panels remain in the shared grid cell while their
+                    // heights animate, so the stage never collapses between them.
+                    panelTransitions.push(collapsePanel(candidate, isSectionSwitch));
                 }
             });
 
             Promise.all(panelTransitions).then(() => {
                 if (desiredPanel !== requestedPanel) return;
-                if (requestedPanel) restoreStorePanelSwitchLayout();
-                else finishStoreClose();
+                if (!requestedPanel) finishStoreClose();
             });
         });
     });

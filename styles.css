@@ -6528,18 +6528,12 @@ html[lang^="pt"] .np-view.np-audio-blocked .np-art::after { content:"Toque na ca
     --store-motion-duration: 560ms;
     --store-motion-ease: cubic-bezier(.22, .61, .36, 1);
     --store-close-ease: cubic-bezier(.4, 0, .2, 1);
-    justify-content: center !important;
     transition: none !important;
 }
 #partituras.store-panels-closed {
-    min-height: 100vh !important;
-    min-height: 100svh !important;
-    min-height: 100dvh !important;
-    padding-top: clamp(7rem, 12vh, 9rem) !important;
     padding-bottom: clamp(9rem, calc(12vh + 2.5rem), 11.5rem) !important;
 }
 #partituras:not(.store-panels-closed) {
-    padding-top: clamp(2rem, 4vh, 2.75rem) !important;
     padding-bottom: clamp(1.5rem, 3vh, 2rem) !important;
 }
 #partituras.store-panels-closed,
@@ -6551,12 +6545,6 @@ html[lang^="pt"] .np-view.np-audio-blocked .np-art::after { content:"Toque na ca
     transition: none !important;
 }
 #partituras.store-panels-closed .store-header { margin-bottom: 0 !important; }
-#partituras.store-header-anchored {
-    justify-content: flex-start !important;
-}
-#partituras.store-header-anchored > .store-content {
-    margin-top: var(--store-header-offset, 0px) !important;
-}
 
 /* A small scale lift keeps Store's title and purchase choices legible and balanced. */
 #partituras [data-store-sequence="title"] {
@@ -6651,18 +6639,12 @@ html[lang^="pt"] .np-view.np-audio-blocked .np-art::after { content:"Toque na ca
     margin-bottom: 1.25rem !important;
 }
 
-/* Keep the following section in flow while one Store panel hands off to another. */
-#partituras.store-panel-switching {
-    transition: min-height var(--store-motion-duration) var(--store-motion-ease) !important;
-}
 
 @media (max-width: 767.98px) {
     #partituras.store-panels-closed {
-        padding-top: clamp(6rem, 11vh, 7.5rem) !important;
         padding-bottom: clamp(8rem, calc(11vh + 2.5rem), 10rem) !important;
     }
     #partituras:not(.store-panels-closed) {
-        padding-top: clamp(2rem, 4vh, 2.75rem) !important;
         padding-bottom: clamp(1.5rem, 3vh, 2rem) !important;
     }
     #partituras [data-store-sequence="title"] {
@@ -6776,17 +6758,7 @@ html[lang^="pt"] .np-view.np-audio-blocked .np-art::after { content:"Toque na ca
     }
 }
 
-/* Mobile Store keeps the following story section anchored while its open category changes. */
-@media (max-width: 767.98px) {
-    #partituras,
-    #sobre-mi {
-        overflow-anchor: none !important;
-    }
 
-    #partituras {
-        transition: min-height var(--store-motion-duration) var(--store-motion-ease) !important;
-    }
-}
 
 /* Original Recording Video: portrait previews and a unified cinematic player. */
 #videos .video-product-track { align-items: start; }
@@ -8523,7 +8495,6 @@ html[data-resource-constrained] #partituras .store-edge-light {
         min-height: 5.5rem !important;
         padding-inline: 1rem;
     }
-    #partituras:not(.store-panels-closed) { min-height: 0; }
     #partituras:not(.store-panels-closed) + #sobre-mi { padding-top: 3rem !important; }
     #partituras:not(.store-panels-closed) + #sobre-mi .story-inner { padding-top: 1rem; }
 
@@ -8695,4 +8666,36 @@ html[data-resource-constrained] #partituras .store-edge-light {
    Leave native anchoring enabled for the rest of the document. */
 #partituras .store-accordion-panel {
     overflow-anchor: none;
+}
+
+/* Keep Store's title and controls at one layout position. Panel height changes
+   stay in the shared grid and never recenter the entire section. */
+#partituras {
+    --store-stable-viewport: 100vh;
+    --store-closed-top: clamp(7rem, calc(var(--store-stable-viewport) * .12), 9rem);
+    --store-closed-bottom: clamp(9rem, calc(var(--store-stable-viewport) * .12 + 2.5rem), 11.5rem);
+    --store-header-height: 18.25rem;
+}
+@supports (height: 100svh) {
+    #partituras { --store-stable-viewport: 100svh; }
+}
+@media (max-width: 767.98px) {
+    #partituras {
+        --store-closed-top: clamp(6rem, calc(var(--store-stable-viewport) * .11), 7.5rem);
+        --store-closed-bottom: clamp(8rem, calc(var(--store-stable-viewport) * .11 + 2.5rem), 10rem);
+    }
+}
+#partituras.store-panels-closed,
+#partituras:not(.store-panels-closed) {
+    justify-content: flex-start !important;
+    min-height: var(--store-stable-viewport) !important;
+    padding-top: max(var(--store-closed-top), calc((var(--store-stable-viewport) - var(--store-header-height) + var(--store-closed-top) - var(--store-closed-bottom)) / 2)) !important;
+}
+#partituras .store-header.reveal-on-scroll {
+    transform: none !important;
+    transition: opacity 740ms cubic-bezier(.22, 1, .36, 1),
+        margin-bottom var(--store-motion-duration) var(--store-motion-ease) !important;
+}
+@media (prefers-reduced-motion: reduce) {
+    #partituras .store-header.reveal-on-scroll { transition: none !important; }
 }
