@@ -8657,11 +8657,17 @@ html[data-resource-constrained] #partituras .store-edge-light {
         padding-right: max(1.25rem, env(safe-area-inset-right, 0px));
     }
     #np-view .np-wordmark {
-        font-size: .82rem;
+        font-size: inherit;
         letter-spacing: .09em;
         line-height: 1.2;
         white-space: nowrap;
     }
+    #np-view .np-back:focus,
+    #np-view .np-back:focus-visible {
+        outline: none !important;
+        box-shadow: none !important;
+    }
+    #np-view .np-back { -webkit-tap-highlight-color: transparent; }
     #np-view .np-kicker { bottom: calc(6.1rem - var(--np-info-bottom-offset) + env(safe-area-inset-bottom, 0px)) !important; }
     #np-view .np-title { bottom: calc(3rem - var(--np-info-bottom-offset) + env(safe-area-inset-bottom, 0px)) !important; }
     #np-view .np-artist { bottom: calc(1.65rem - var(--np-info-bottom-offset) + env(safe-area-inset-bottom, 0px)) !important; }
