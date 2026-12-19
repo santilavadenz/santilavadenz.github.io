@@ -8589,17 +8589,7 @@ html[data-resource-constrained] #partituras .store-edge-light {
     #np-view .np-art-arrow--next { right: calc(-1 * min(18vw, 3.7rem)) !important; }
 }
 
-@media (max-width: 767.98px) {
-    html[data-resource-constrained] #partituras .sheet-carousel-slide,
-    html[data-resource-constrained] #store-panel-audio .store-product-track > .product-carousel-slide,
-    html[data-resource-constrained] #videos .video-product-track > .product-carousel-slide {
-        --store-edge-angle: 0deg !important;
-    }
-    html[data-resource-constrained] #partituras .product-carousel-slide > .store-edge-track > .store-edge-light {
-        transform: translate(-50%, -50%) rotate(0deg) !important;
-        will-change: auto !important;
-    }
-}
+
 
 
 /* Listen Now retains its transparent surface in every interaction state. */
@@ -8676,4 +8666,27 @@ html[data-resource-constrained] #partituras .store-edge-light {
 
 @media (max-width: 340px) {
     #np-view .np-linkblock { right: .5rem; }
+}
+
+/* Store borders share a clock; only the selected border holds its position. */
+#partituras[data-synced-edges] { animation: none; }
+#partituras[data-synced-edges] .store-edge-light { animation: none !important; }
+@media (min-width: 768px) {
+    @supports (offset-path: inset(.5px)) {
+        #partituras[data-synced-edges] .store-category-nav > button > .store-edge-track > .store-edge-light {
+            display: block;
+            top: 0;
+            left: 0;
+            width: clamp(42px, 5vw, 76px);
+            height: 1px;
+            transform: none;
+            background: linear-gradient(90deg, transparent, rgba(var(--store-contour-rgb), .48) 30%,
+                rgba(255, 248, 230, .92) 50%, rgba(var(--store-contour-rgb), .48) 70%, transparent);
+            offset-path: inset(.5px);
+            offset-rotate: auto;
+        }
+        #partituras[data-synced-edges] .store-category-nav > button > .store-edge-track::after {
+            content: none !important;
+        }
+    }
 }

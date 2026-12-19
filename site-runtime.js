@@ -3833,318 +3833,198 @@ const onSiteDomReady = callback => {
     const store = document.getElementById('partituras');
     if (!store) return;
 
-    const edgeSelector = [
+    const selector = [
         '.store-category-nav > button',
         '.sheet-carousel-slide',
         '.store-product-track > .product-carousel-slide',
         '.video-product-track > .product-carousel-slide'
     ].join(', ');
-    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const previousState = new WeakMap();
-    const catchups = new Map();
-    let syncFrame = 0;
-    let catchupFrame = 0;
-    let nearViewport = true;
-    const localAnimations = new Map();
-    let edgeClock = null;
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    const desktop = matchMedia('(min-width: 768px)');
     const constrained = navigator.connection?.saveData ||
         (navigator.deviceMemory && navigator.deviceMemory <= 4) ||
         (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
-    const enableLocalEdges = () => {
-        if (reduceMotion.matches || !Element.prototype.animate || !window.CSS?.registerProperty) return;
-        edgeClock = store.getAnimations().find(animation => animation.animationName === 'storeContourOrbit');
-        if (edgeClock) store.setAttribute('data-local-edge-motion', '');
+    const canLayer = Boolean(Element.prototype.animate && window.ResizeObserver && window.CSS?.supports &&
+        (CSS.supports('mask-composite', 'exclude') || CSS.supports('-webkit-mask-composite', 'xor')));
+    const perimeter = Boolean(window.CSS?.supports && CSS.supports('offset-path', 'inset(.5px)'));
+    const duration = 13500;
+    const now = () => document.timeline?.currentTime ?? performance.now();
+    const epoch = now();
+    const phase = () => ((now() - epoch) % duration + duration) % duration / duration;
+    const edges = new Map();
+    let frame = 0;
+    const dormant = () => document.hidden || store.hasAttribute('data-motion-dormant');
+
+    const selected = element => {
+        if (element.matches('.store-category-nav > button')) {
+            return element.getAttribute('aria-expanded') === 'true';
+        }
+        if (desktop.matches) return false;
+        const panel = element.closest('.store-accordion-panel');
+        return Boolean(panel?.classList.contains('is-expanded') && element.getAttribute('aria-hidden') !== 'true');
     };
-    const startLocalEdge = element => {
-        if (!edgeClock || reduceMotion.matches) return;
-        // On desktop rotate the light layer directly. Every layer shares the
-        // clock's start time and can use compositor transforms.
-        const target = desktopStore.matches && !element.matches('.store-category-nav > button')
-            ? element.querySelector(':scope > .store-edge-track > .store-edge-light') || element
-            : element;
-        const existing = localAnimations.get(element);
-        if (existing?.effect?.target === target) return;
-        if (existing) stopLocalEdge(element);
-        const frames = target === element
-            ? [{ '--store-edge-angle': '0deg' }, { '--store-edge-angle': '360deg' }]
-            : [
-                { transform: 'translate(-50%, -50%) rotate(0deg)' },
-                { transform: 'translate(-50%, -50%) rotate(360deg)' }
-            ];
-        const animation = target.animate(frames,
-            { duration: 13500, iterations: Infinity, easing: constrained ? 'steps(405, end)' : 'linear' }
-        );
-        localAnimations.set(element, animation);
-        if (edgeClock.startTime !== null && edgeClock.playState === 'running') {
-            animation.startTime = edgeClock.startTime;
-        } else {
-            animation.pause();
-            animation.currentTime = edgeClock.currentTime || 0;
-            if (!store.hasAttribute('data-motion-dormant')) {
-                const clock = edgeClock;
-                clock.ready.then(() => {
-                    if (edgeClock === clock && localAnimations.get(element) === animation
-                        && !store.hasAttribute('data-motion-dormant') && clock.startTime !== null) {
-                        animation.play();
-                        animation.startTime = clock.startTime;
-                    }
-                }).catch(() => {});
-            }
+    const kind = element => desktop.matches && perimeter && element.matches('.store-category-nav > button')
+        ? 'perimeter' : 'rotate';
+    const keyframes = (type, from, to) => type === 'perimeter'
+        ? [{ offsetDistance: `${from * 100}%` }, { offsetDistance: `${to * 100}%` }]
+        : [
+            { transform: `translate(-50%, -50%) rotate(${from * 360}deg)` },
+            { transform: `translate(-50%, -50%) rotate(${to * 360}deg)` }
+        ];
+    const cancel = edge => {
+        if (edge.animation) {
+            edge.animation.onfinish = null;
+            edge.animation.cancel();
+            edge.animation = null;
         }
     };
-    const stopLocalEdge = element => {
-        localAnimations.get(element)?.cancel();
-        localAnimations.delete(element);
+    const run = edge => {
+        cancel(edge);
+        edge.mode = 'run';
+        if (reduced.matches || !canLayer) return;
+        const animation = edge.light.animate(keyframes(edge.type, 0, 1), {
+            duration, iterations: Infinity, easing: constrained ? 'steps(405, end)' : 'linear'
+        });
+        edge.animation = animation;
+        if (dormant()) {
+            animation.pause();
+            animation.currentTime = phase() * duration;
+        } else animation.startTime = epoch;
     };
-    const followClock = () => {
-        if (!edgeClock) return;
-        if (!store.hasAttribute('data-motion-dormant') && edgeClock.startTime === null
-            && edgeClock.playState === 'running') {
-            // CSS animations can be pending for a frame after resuming.
-            const clock = edgeClock;
-            clock.ready.then(() => {
-                if (edgeClock === clock && clock.startTime !== null) followClock();
-            }).catch(() => {});
+    const currentPhase = edge => {
+        if (edge.mode === 'hold') return edge.held;
+        if (edge.mode === 'join' && edge.animation) {
+            const progress = edge.animation.effect?.getComputedTiming().progress ?? 0;
+            return (edge.from + edge.delta * progress) % 1;
+        }
+        return phase();
+    };
+    const hold = (edge, position) => {
+        cancel(edge);
+        edge.mode = 'hold';
+        edge.held = position;
+        if (reduced.matches || !canLayer) return;
+        const animation = edge.light.animate(keyframes(edge.type, 0, 1), { duration, iterations: Infinity, easing: 'linear' });
+        animation.pause();
+        animation.currentTime = position * duration;
+        edge.animation = animation;
+    };
+    const rejoin = edge => {
+        const from = edge.held;
+        const forward = (phase() - from + 1) % 1;
+        if (reduced.matches || !canLayer || dormant() || forward < .002) {
+            run(edge);
             return;
         }
-        for (const animation of localAnimations.values()) {
-            if (store.hasAttribute('data-motion-dormant')) {
-                animation.pause();
-                animation.currentTime = edgeClock.currentTime || 0;
-            } else if (edgeClock.startTime !== null && edgeClock.playState === 'running') {
-                animation.play();
-                animation.startTime = edgeClock.startTime;
-            }
-        }
-    };
-    enableLocalEdges();
-    // Keep the mask fixed and rotate its light layer. Fall back to the
-    // original pseudo-element on engines without the required features.
-    const supportsLayeredEdges = Boolean(edgeClock && window.ResizeObserver && window.CSS?.supports
-        && CSS.supports('transform', 'rotate(1deg)')
-        && (CSS.supports('mask-composite', 'exclude') || CSS.supports('-webkit-mask-composite', 'xor')));
-    if (supportsLayeredEdges) {
-        const edgeSizes = new ResizeObserver(entries => {
-            for (const { target, contentRect } of entries) {
-                const width = target.offsetWidth || contentRect.width;
-                const height = target.offsetHeight || contentRect.height;
-                if (width && height) {
-                    target.querySelector(':scope > .store-edge-track > .store-edge-light')
-                        ?.style.setProperty('--store-edge-diagonal', `${Math.ceil(Math.hypot(width, height)) + 2}px`);
-                }
-            }
+        // Join the live clock at the end of a short, continuous movement.
+        const joinDuration = Math.max(900, Math.min(2400, forward * 2400));
+        const delta = forward + joinDuration / duration;
+        cancel(edge);
+        edge.mode = 'join';
+        edge.from = from;
+        edge.delta = delta;
+        const animation = edge.light.animate(keyframes(edge.type, from, from + delta), {
+            duration: joinDuration, easing: 'cubic-bezier(.22, 0, .36, 1)', fill: 'both'
         });
-        store.querySelectorAll(edgeSelector).forEach(element => {
+        edge.animation = animation;
+        animation.onfinish = () => {
+            if (edge.animation === animation && edge.mode === 'join') run(edge);
+        };
+    };
+    const sizes = canLayer ? new ResizeObserver(entries => {
+        for (const { target, contentRect } of entries) {
+            const width = target.offsetWidth || contentRect.width;
+            const height = target.offsetHeight || contentRect.height;
+            if (width && height) edges.get(target)?.light.style.setProperty(
+                '--store-edge-diagonal', `${Math.ceil(Math.hypot(width, height)) + 2}px`);
+        }
+    }) : null;
+    for (const element of store.querySelectorAll(selector)) {
+        const edge = { element, type: kind(element), mode: 'run', animation: null, held: phase() };
+        edges.set(element, edge);
+        if (canLayer) {
             const track = document.createElement('span');
             track.className = 'store-edge-track';
             track.setAttribute('aria-hidden', 'true');
             const light = document.createElement('span');
             light.className = 'store-edge-light';
-            track.appendChild(light);
-            // Preserve selectors that depend on the final content child.
-            if (element.matches('.store-category-nav > button')) element.appendChild(track);
+            track.append(light);
+            if (element.matches('.store-category-nav > button')) element.append(track);
             else element.insertBefore(track, element.lastElementChild);
             element.classList.add('store-edge-layered');
-            edgeSizes.observe(element);
-        });
+            edge.light = light;
+            sizes.observe(element);
+        }
     }
-    new MutationObserver(followClock).observe(store, { attributes: true, attributeFilter: ['data-motion-dormant'] });
+    if (canLayer) {
+        store.setAttribute('data-synced-edges', '');
+        store.setAttribute('data-local-edge-motion', '');
+    } else store.setAttribute('data-store-edge-fallback', '');
 
-    const normalizeAngle = angle => ((angle % 360) + 360) % 360;
-    const readAngle = element => {
-        const value = window.getComputedStyle(element).getPropertyValue('--store-edge-angle');
-        const angle = parseFloat(value);
-        return Number.isFinite(angle) ? normalizeAngle(angle) : 0;
-    };
-    const writeAngle = (element, angle) => {
-        element.style.setProperty('--store-edge-angle', `${normalizeAngle(angle).toFixed(3)}deg`);
-    };
-    const desktopStore = window.matchMedia('(min-width: 768px)');
-    const isSelected = element => {
-        if (element.matches('.store-category-nav > button')) {
-            return element.getAttribute('aria-expanded') === 'true';
+    const sync = () => {
+        frame = 0;
+        for (const edge of edges.values()) {
+            const { element } = edge;
+            const isSelected = selected(element);
+            const nextType = kind(element);
+            if (edge.type !== nextType) {
+                const position = currentPhase(edge);
+                cancel(edge);
+                edge.type = nextType;
+                if (isSelected) hold(edge, position);
+                else run(edge);
+            }
+            element.classList.toggle('store-edge-paused', isSelected);
+            if (isSelected && edge.mode !== 'hold') hold(edge, currentPhase(edge));
+            else if (!isSelected && edge.mode === 'hold') rejoin(edge);
+            else if (!edge.initialized) {
+                if (isSelected) hold(edge, phase());
+                else run(edge);
+            }
+            edge.initialized = true;
         }
-        // Desktop displays all products together; none is the selected slide.
-        if (desktopStore.matches) return false;
-        const panel = element.closest('.store-accordion-panel');
-        return Boolean(panel && panel.classList.contains('is-expanded') && element.getAttribute('aria-hidden') !== 'true');
     };
-    const pauseEdge = element => {
-        const angle = localAnimations.has(element) || catchups.has(element) || !edgeClock
-            ? readAngle(element) : readAngle(store);
-        catchups.delete(element);
-        stopLocalEdge(element);
-        writeAngle(element, angle);
-        element.classList.add('store-edge-paused');
-    };
-    const runCatchups = now => {
-        catchupFrame = 0;
-        if (!catchups.size) return;
-        // Read the shared animated angle once, before writing any element styles.
-        const liveTarget = readAngle(store);
-        for (const [element, motion] of catchups) {
-            const progress = Math.min(1, (now - motion.startedAt) / motion.duration);
-            if (progress >= 1 || !nearViewport) {
-                element.style.removeProperty('--store-edge-angle');
-                startLocalEdge(element);
-                catchups.delete(element);
-                continue;
-            }
-            const eased = progress * progress * (3 - 2 * progress);
-            writeAngle(element, liveTarget - motion.difference * (1 - eased));
-        }
-        if (catchups.size) catchupFrame = requestAnimationFrame(runCatchups);
-    };
-    const resumeEdge = element => {
-        catchups.delete(element);
-        const startAngle = readAngle(element);
-        const targetAngle = readAngle(store);
-        const difference = ((targetAngle - startAngle + 540) % 360) - 180;
-        element.classList.remove('store-edge-paused');
-        if (reduceMotion.matches || !nearViewport || Math.abs(difference) < .35) {
-            element.style.removeProperty('--store-edge-angle');
-            startLocalEdge(element);
-            return;
-        }
-        catchups.set(element, {
-            difference,
-            duration: Math.max(1200, Math.abs(difference) * 60),
-            startedAt: performance.now()
-        });
-        if (!catchupFrame) catchupFrame = requestAnimationFrame(runCatchups);
-    };
-
-    const syncEdges = () => {
-        syncFrame = 0;
-        const resumedDesktopCategories = [];
-        store.querySelectorAll(edgeSelector).forEach(element => {
-            const wasStatic = element.classList.contains('store-edge-static');
-            const staticMobileProduct = constrained && !desktopStore.matches &&
-                !element.matches('.store-category-nav > button');
-            element.classList.toggle('store-edge-static', staticMobileProduct);
-            if (staticMobileProduct) {
-                catchups.delete(element);
-                stopLocalEdge(element);
-                element.style.setProperty('--store-edge-angle', '0deg');
-                element.classList.remove('store-edge-paused');
-                previousState.set(element, false);
-                return;
-            }
-            if (wasStatic && !staticMobileProduct) {
-                element.style.removeProperty('--store-edge-angle');
-            }
-            if (desktopStore.matches && element.matches('.store-category-nav > button')) {
-                const selected = isSelected(element);
-                if (previousState.get(element) && !selected) resumedDesktopCategories.push(element);
-                catchups.delete(element);
-                stopLocalEdge(element);
-                element.style.removeProperty('--store-edge-angle');
-                element.classList.toggle('store-edge-paused', selected);
-                previousState.set(element, selected);
-                return;
-            }
-            // Desktop product contours keep their compositor animation.
-            // Category contours use the same pause/resume and catch-up as mobile.
-            if (desktopStore.matches && !element.matches('.store-category-nav > button')) {
-                catchups.delete(element);
-                element.style.removeProperty('--store-edge-angle');
-                element.classList.remove('store-edge-paused');
-                startLocalEdge(element);
-                previousState.set(element, false);
-                return;
-            }
-            const selected = isSelected(element);
-            const wasSelected = previousState.get(element);
-            const isFirstCheck = !previousState.has(element);
-            if (selected && (isFirstCheck || !wasSelected)) {
-                pauseEdge(element);
-            } else if (!selected && !isFirstCheck && wasSelected) {
-                resumeEdge(element);
-            } else if (!selected && (isFirstCheck || (!localAnimations.has(element) && !catchups.has(element)))) {
-                element.classList.remove('store-edge-paused');
-                startLocalEdge(element);
-            }
-            previousState.set(element, selected);
-        });
-        if (resumedDesktopCategories.length && !reduceMotion.matches && !store.hasAttribute('data-motion-dormant')) {
-            const categories = [...store.querySelectorAll('.store-category-nav > button')];
-            const lightAnimation = button => {
-                const light = button.querySelector(':scope > .store-edge-track > .store-edge-light');
-                return button.getAnimations({ subtree: true }).find(animation =>
-                    animation.animationName === 'storeCategoryPerimeterLight'
-                    || animation.animationName === 'storeDesktopCategoryLight'
-                    || animation.animationName === 'storeContourOrbit');
-            };
-            const reference = categories.filter(button => !isSelected(button) && !resumedDesktopCategories.includes(button))
-                .map(lightAnimation).find(animation => animation?.playState === 'running' && animation.startTime !== null);
-            if (reference) {
-                for (const button of resumedDesktopCategories) {
-                    const animation = lightAnimation(button);
-                    if (animation?.playState === 'running') animation.startTime = reference.startTime;
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(sync); };
+    const activity = () => {
+        for (const edge of edges.values()) {
+            if (edge.mode === 'hold' || reduced.matches || !canLayer) continue;
+            if (edge.mode === 'join') run(edge);
+            else if (edge.animation) {
+                if (dormant()) {
+                    edge.animation.pause();
+                    edge.animation.currentTime = phase() * duration;
+                } else {
+                    edge.animation.play();
+                    edge.animation.startTime = epoch;
                 }
             }
         }
-    };
-    const scheduleSync = () => {
-        if (!syncFrame) syncFrame = requestAnimationFrame(syncEdges);
     };
     new MutationObserver(records => {
         if (records.some(({ target, attributeName }) =>
             (attributeName === 'aria-expanded' && target.matches('.store-category-nav > button')) ||
             (attributeName === 'aria-hidden' && target.matches('.sheet-carousel-slide, .product-carousel-slide')) ||
             (attributeName === 'class' && target.matches('.store-accordion-panel'))
-        )) scheduleSync();
-    }).observe(store, {
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['aria-expanded', 'aria-hidden', 'class']
-    });
-    if ('IntersectionObserver' in window) {
-        new IntersectionObserver(entries => {
-            nearViewport = entries[entries.length - 1].isIntersecting;
-            // An offscreen border need not run its catch-up animation.
-            if (!nearViewport && catchups.size) {
-                cancelAnimationFrame(catchupFrame);
-                catchupFrame = 0;
-                for (const element of catchups.keys()) {
-                    element.style.removeProperty('--store-edge-angle');
-                    startLocalEdge(element);
-                }
-                catchups.clear();
-            }
-        }, { rootMargin: '300px' }).observe(store);
-    }
-    const onMotionPreferenceChange = () => {
-        for (const animation of localAnimations.values()) animation.cancel();
-        localAnimations.clear();
-        edgeClock = null;
-        store.removeAttribute('data-local-edge-motion');
-        if (!reduceMotion.matches) {
-            enableLocalEdges();
-            store.querySelectorAll(edgeSelector).forEach(element => {
-                if (!isSelected(element) && !catchups.has(element)) startLocalEdge(element);
-            });
-            scheduleSync();
+        )) schedule();
+    }).observe(store, { subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'aria-hidden', 'class'] });
+    new MutationObserver(activity).observe(store, { attributes: true, attributeFilter: ['data-motion-dormant'] });
+    document.addEventListener('visibilitychange', activity);
+    const rebuild = () => {
+        for (const edge of edges.values()) {
+            const position = currentPhase(edge);
+            cancel(edge);
+            edge.type = kind(edge.element);
+            if (selected(edge.element)) hold(edge, position);
+            else run(edge);
         }
+        schedule();
     };
-    if (reduceMotion.addEventListener) reduceMotion.addEventListener('change', onMotionPreferenceChange);
-    else reduceMotion.addListener(onMotionPreferenceChange);
-    const onDesktopChange = () => {
-        if (!desktopStore.matches) {
-            const angle = readAngle(store);
-            for (const [element, animation] of localAnimations) {
-                if (animation.effect?.target !== element) {
-                    stopLocalEdge(element);
-                    writeAngle(element, angle);
-                }
-            }
-        }
-        scheduleSync();
-    };
-    if (desktopStore.addEventListener) desktopStore.addEventListener('change', onDesktopChange);
-    else desktopStore.addListener(onDesktopChange);
-    window.addEventListener('pageshow', scheduleSync);
-    scheduleSync();
+    if (desktop.addEventListener) desktop.addEventListener('change', rebuild);
+    else desktop.addListener(rebuild);
+    if (reduced.addEventListener) reduced.addEventListener('change', rebuild);
+    else reduced.addListener(rebuild);
+    window.addEventListener('pageshow', activity);
+    schedule();
 })();
 
 ;
