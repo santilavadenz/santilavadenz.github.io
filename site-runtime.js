@@ -1229,7 +1229,7 @@ const onSiteDomReady = callback => {
         let activeNavigationReveal = null;
         let scrollRequestId = 0;
         let navigationInFlight = false;
-        let storeNavigationInFlight = false;
+        let downstreamNavigationInFlight = false;
 
         const restoreActiveScrollBehavior = () => {
             if (!activeScrollBehavior) return;
@@ -1247,7 +1247,7 @@ const onSiteDomReady = callback => {
 
         const cancelSectionScroll = () => {
             navigationInFlight = false;
-            storeNavigationInFlight = false;
+            downstreamNavigationInFlight = false;
             scrollRequestId += 1;
             if (activeScrollFrame !== null) {
                 window.cancelAnimationFrame(activeScrollFrame);
@@ -1357,8 +1357,8 @@ const onSiteDomReady = callback => {
             const target = storeStartTarget || requestedTarget;
             if (!target) return;
             navigationInFlight = true;
-            storeNavigationInFlight = Boolean(storeStartTarget);
             const destinationTheme = navigationThemeForHref(href);
+            downstreamNavigationInFlight = ['store', 'story', 'contact'].includes(destinationTheme);
             setNavigationState(destinationTheme);
             if (navigationTransition && destinationTheme && navigationTransition.dataset.theme !== destinationTheme) {
                 window.clearTimeout(navigationTransitionTimer);
@@ -1421,7 +1421,7 @@ const onSiteDomReady = callback => {
             if (duration === 0 || Math.abs(distance) < 1) {
                 window.scrollTo(0, destination);
                 navigationInFlight = false;
-                storeNavigationInFlight = false;
+                downstreamNavigationInFlight = false;
                 if (originalScrollBehavior) {
                     root.style.setProperty('scroll-behavior', originalScrollBehavior, originalScrollBehaviorPriority);
                 } else {
@@ -1456,7 +1456,7 @@ const onSiteDomReady = callback => {
                     window.scrollTo(0, destination);
                     activeScrollFrame = null;
                     navigationInFlight = false;
-                    storeNavigationInFlight = false;
+                    downstreamNavigationInFlight = false;
                     restoreActiveScrollBehavior();
                     if (activeNavigationReveal) {
                         activeNavigationReveal.classList.remove('mobile-navigation-target');
@@ -1531,20 +1531,21 @@ const onSiteDomReady = callback => {
             activeScrollFrame = window.requestAnimationFrame(animateScroll);
         };
 
-        // A manual gesture takes precedence over the animated trip to Store.
-        // Otherwise its next frame can pull the page back after the user scrolls.
-        const interruptStoreNavigation = () => {
-            if (storeNavigationInFlight) cancelSectionScroll();
+        // A manual gesture takes precedence over an animated trip to any
+        // destination from Store onward. Otherwise the next animation frame
+        // can pull the page back after the gesture changes direction.
+        const interruptDownstreamNavigation = () => {
+            if (downstreamNavigationInFlight) cancelSectionScroll();
         };
-        window.addEventListener('wheel', interruptStoreNavigation, { passive: true, capture: true });
-        window.addEventListener('touchstart', interruptStoreNavigation, { passive: true, capture: true });
-        window.addEventListener('pointerdown', interruptStoreNavigation, { passive: true, capture: true });
+        window.addEventListener('wheel', interruptDownstreamNavigation, { passive: true, capture: true });
+        window.addEventListener('touchstart', interruptDownstreamNavigation, { passive: true, capture: true });
+        window.addEventListener('pointerdown', interruptDownstreamNavigation, { passive: true, capture: true });
         window.addEventListener('keydown', event => {
             if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key)) {
-                interruptStoreNavigation();
+                interruptDownstreamNavigation();
             }
         }, true);
-        document.getElementById('partituras')?.addEventListener('click', interruptStoreNavigation, true);
+        document.getElementById('partituras')?.addEventListener('click', interruptDownstreamNavigation, true);
 
         window.addEventListener('santilava:store-viewport', event => {
             scrollStoreViewport(event.detail?.mode, event.detail?.panelId || null);
@@ -1612,6 +1613,16 @@ const onSiteDomReady = callback => {
         }
 
         if (!preserveNativeScrollRestore && window.location.hash === '#store-heading') {
+            // Font readiness may arrive after the visitor has already scrolled.
+            // In that case the initial hash must never pull them back to Store.
+            let initialAlignmentCancelled = false;
+            const initialAlignmentInputs = new AbortController();
+            const cancelInitialAlignment = () => { initialAlignmentCancelled = true; };
+            for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+                window.addEventListener(type, cancelInitialAlignment, {
+                    passive: true, capture: true, signal: initialAlignmentInputs.signal
+                });
+            }
             const restoreInitialScrollSettings = () => {
                 const root = document.documentElement;
                 if (Object.prototype.hasOwnProperty.call(root.dataset, 'latestInitialScrollBehavior')) {
@@ -1632,9 +1643,10 @@ const onSiteDomReady = callback => {
                 const alignStore = () => {
                     window.requestAnimationFrame(() => {
                         window.requestAnimationFrame(() => {
-                            if (window.location.hash === '#store-heading') {
+                            if (!initialAlignmentCancelled && window.location.hash === '#store-heading') {
                                 navigateToSection('#store-heading', true, true);
                             }
+                            initialAlignmentInputs.abort();
                             restoreInitialScrollSettings();
                         });
                     });
