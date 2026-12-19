@@ -2447,8 +2447,14 @@ const onSiteDomReady = callback => {
                 });
                 return Promise.race([resume || Promise.reject(new Error('Audio unavailable')), deadline])
                     .then(begin).catch(error => {
-                        if (request === intent) { paused = true; stopNode(); emit('pause'); }
-                        throw error;
+                        if (request !== intent) throw error;
+                        // A suspended Web Audio context can fail to resume even
+                        // after a user gesture. Keep the original media source
+                        // available, and let a subsequent tap retry it if needed.
+                        paused = true;
+                        stopNode();
+                        media.__santilavaUseNativeAfterInterruption?.();
+                        return nativePlay();
                     }).finally(() => window.clearTimeout(timeout));
             } },
             pause: { configurable: true, value: (interruption = false) => {
