@@ -3,6 +3,65 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
+
+    <!-- Keep viewport-based section sizing stable in Instagram's mobile web view. -->
+    <script>
+    (() => {
+        if (!/Instagram/i.test(navigator.userAgent) ||
+            !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+            !matchMedia('(max-width: 1024px)').matches) return;
+        const root = document.documentElement;
+        let width = 0, timer;
+        const capture = () => {
+            const probe = document.createElement('div');
+            const unit = window.CSS && CSS.supports('height', '100svh') ? '100svh' : '100vh';
+            probe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:' + unit +
+                ';visibility:hidden;pointer-events:none;';
+            root.appendChild(probe);
+            const height = probe.getBoundingClientRect().height || window.innerHeight;
+            probe.remove();
+            if (!height) return;
+            root.style.setProperty('--santi-inapp-height', height + 'px');
+            root.setAttribute('data-santi-inapp-viewport', '');
+            width = root.clientWidth || window.innerWidth;
+        };
+        capture();
+        window.addEventListener('resize', () => {
+            if ((root.clientWidth || window.innerWidth) === width) {
+                clearTimeout(timer);
+                return;
+            }
+            clearTimeout(timer);
+            timer = setTimeout(capture, 300);
+        }, { passive: true });
+    })();
+    </script>
+    <style>
+    @media (max-width: 767.98px) and (pointer: coarse) and (hover: none),
+           (max-width: 1024px) and (max-height: 600px) and (orientation: landscape) and (pointer: coarse) and (hover: none) {
+        html[data-santi-inapp-viewport] #hero {
+            min-height: var(--santi-inapp-height) !important;
+        }
+    }
+    @media (max-width: 1024px) and (pointer: coarse) and (hover: none) {
+        html[data-santi-inapp-viewport] #partituras {
+            --store-stable-viewport: var(--santi-inapp-height) !important;
+        }
+    }
+    @media (max-width: 767.98px) and (pointer: coarse) and (hover: none) {
+        html[data-santi-inapp-viewport] #partituras.store-panels-closed {
+            padding-bottom: clamp(8rem, calc(var(--santi-inapp-height) * .11 + 2.5rem), 10rem) !important;
+        }
+        html[data-santi-inapp-viewport] #partituras:not(.store-panels-closed) {
+            padding-bottom: clamp(1.5rem, calc(var(--santi-inapp-height) * .03), 2rem) !important;
+        }
+        html[data-santi-inapp-viewport] #sobre-mi.story-section,
+        html[data-santi-inapp-viewport] #contacto.contact-section {
+            min-height: var(--santi-inapp-height) !important;
+        }
+    }
+    </style>
+
     <style id="santilava-reload-gate">
         html[data-santilava-reloading],
         html[data-santilava-reloading] body { background: #000 !important; color-scheme: dark; }
