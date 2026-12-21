@@ -3564,14 +3564,25 @@ const onSiteDomReady = callback => {
             else delete carousel.dataset.activeTheme;
             status.innerHTML = `${String(activeSlide + 1).padStart(2, '0')} <span>/</span> ${String(slides.length).padStart(2, '0')}`;
         };
-        const move = direction => {
+        let arrowNavigationTimer = 0;
+        const clearArrowNavigation = () => {
+            window.clearTimeout(arrowNavigationTimer);
+            arrowNavigationTimer = 0;
+            carousel.classList.remove('is-arrow-navigation');
+        };
+        const move = (direction, fromArrow = false) => {
             if (!mobileMode.matches) return;
+            clearArrowNavigation();
+            if (fromArrow) {
+                carousel.classList.add('is-arrow-navigation');
+                arrowNavigationTimer = window.setTimeout(clearArrowNavigation, 400);
+            }
             activeSlide = (activeSlide + direction + slides.length) % slides.length;
             updateCarousel();
             prioritizeStoreImages(slides[activeSlide], 'high');
         };
-        previous.addEventListener('click', () => move(-1));
-        next.addEventListener('click', () => move(1));
+        previous.addEventListener('click', () => move(-1, true));
+        next.addEventListener('click', () => move(1, true));
         if (mobileMode.addEventListener) mobileMode.addEventListener('change', updateCarousel);
         else mobileMode.addListener(updateCarousel);
 

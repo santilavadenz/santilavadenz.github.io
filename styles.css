@@ -8766,3 +8766,8 @@ html[data-resource-constrained] #partituras .store-edge-light {
         touch-action: pan-y;
     }
 }
+
+/* Shorten only arrow-triggered carousel travel; finger swipes keep their existing timing. */
+#partituras .product-carousel.is-arrow-navigation .product-carousel-track {
+    transition-duration: 300ms;
+}
