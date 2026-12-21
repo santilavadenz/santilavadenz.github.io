@@ -2253,6 +2253,7 @@ const onSiteDomReady = callback => {
     // the original files ahead of time and keep a native fallback for cold
     // tracks, unsupported browsers and data-saving connections.
     const mobilePlayer = window.matchMedia('(max-width: 767px)');
+    const androidPlayer = /Android/i.test(navigator.userAgent);
     if (/iPhone|iPod/.test(navigator.userAgent)) view.classList.add('np-ios-player');
     const mobileBuffers = new Map();
     let mobileContext = null;
@@ -2527,15 +2528,19 @@ const onSiteDomReady = callback => {
         void worker();
     }
 
-    // Decode cover art ahead of a switch. Never leave the previous cover
-    // behind while a new image is being decoded.
+    // Decode cover art ahead of a switch. Android keeps the last decoded
+    // background visible until the next cover is ready to avoid a black frame.
     function prepareArtwork(trackIndex) {
         const track = TRACKS[trackIndex];
         const url = track.artWebp || track.art;
-        if (preparedArtwork.has(url)) return preparedArtwork.get(url).ready;
+        if (preparedArtwork.has(url)) {
+            const entry = preparedArtwork.get(url);
+            if (androidPlayer && trackIndex === index && !entry.decoded) entry.image.fetchPriority = 'high';
+            return entry.ready;
+        }
         const image = new Image();
         image.decoding = 'async';
-        image.fetchPriority = trackIndex === index ? 'auto' : 'low';
+        image.fetchPriority = androidPlayer ? (trackIndex === index ? 'high' : 'low') : (trackIndex === index ? 'auto' : 'low');
         const entry = { image, decoded: false, ready: null };
         preparedArtwork.set(url, entry);
         entry.ready = new Promise(resolve => {
@@ -2562,7 +2567,11 @@ const onSiteDomReady = callback => {
         if (preparedArtwork.get(url)?.decoded) {
             view.style.setProperty('--np-cover-bg', `url("${url}")`);
         } else {
-            view.style.setProperty('--np-cover-bg', 'none');
+            if (!androidPlayer) {
+                view.style.setProperty('--np-cover-bg', 'none');
+            } else if (!view.style.getPropertyValue('--np-cover-bg')) {
+                view.style.setProperty('--np-cover-bg', `url("${url}")`);
+            }
             prepareArtwork(index);
         }
     }
@@ -3071,11 +3080,13 @@ const onSiteDomReady = callback => {
         view.setAttribute('aria-hidden', 'false');
         document.documentElement.classList.add('np-lock');
         syncArtworkBackground();
-        window.requestAnimationFrame(() => {
+        const prepareOtherArtwork = () => {
             TRACKS.forEach((_, trackIndex) => {
                 if (trackIndex !== index) prepareArtwork(trackIndex);
             });
-        });
+        };
+        if (androidPlayer) prepareOtherArtwork();
+        else window.requestAnimationFrame(prepareOtherArtwork);
         if (wasShownEarly) {
             window.__santilavaEarlyPlayerVisiblyOpen = false;
             view.classList.remove('is-opening');
