@@ -4716,7 +4716,6 @@ const onSiteDomReady = callback => {
         stage.addEventListener('pointercancel', endGesture);
         stage.addEventListener('click', event => {
             if (!isExpanded() || !touchVideoInput || event.detail === 0 || !isVideoSurfaceTarget(event.target)) return;
-            if (event.pointerType && event.pointerType !== 'touch') return;
             event.stopPropagation();
             if (stage.classList.contains('is-idle')) wake();
             else hidePlayerControls();
