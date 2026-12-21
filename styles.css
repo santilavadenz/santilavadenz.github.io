@@ -8747,20 +8747,23 @@ html[data-resource-constrained] #partituras .store-edge-light {
     #np-view.np-ios-player .np-art { top: calc(50% - 3.1rem) !important; }
 }
 
-/* Keep Android's switch transition on stable compositor layers. */
+/* Avoid animated filters during Android panel switches while preserving the fade and lift. */
+@keyframes storePanelAndroidSwitchContentIn {
+    from { opacity: 0; transform: translate3d(0, 0, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes storePanelAndroidSwitchContentOut {
+    from { opacity: 1; transform: translate3d(0, 0, 0); }
+    to { opacity: 0; transform: translate3d(0, -4px, 0); }
+}
 @media (max-width: 767.98px) and (pointer: coarse) and (hover: none) {
-    html.store-android #partituras .store-accordion-panel.is-section-switch {
-        -webkit-backface-visibility: hidden;
-        backface-visibility: hidden;
-        will-change: opacity !important;
-    }
     html.store-android #partituras .store-accordion-panel.is-section-switch.is-entering .store-category-heading,
-    html.store-android #partituras .store-accordion-panel.is-section-switch.is-entering .product-carousel-slide:not([aria-hidden="true"]),
+    html.store-android #partituras .store-accordion-panel.is-section-switch.is-entering .product-carousel-slide:not([aria-hidden="true"]) {
+        animation-name: storePanelAndroidSwitchContentIn !important;
+    }
     html.store-android #partituras .store-accordion-panel.is-section-switch.is-closing .store-category-heading,
-    html.store-android #partituras .store-accordion-panel.is-section-switch.is-closing .product-carousel-slide:not([aria-hidden="true"]) {
-        -webkit-backface-visibility: hidden;
-        backface-visibility: hidden;
-        will-change: opacity, transform, filter;
+    html.store-android #partituras .store-accordion-panel.is-section-switch.is-closing .product-carousel-slide {
+        animation-name: storePanelAndroidSwitchContentOut !important;
     }
     html.store-android #partituras .product-carousel {
         touch-action: pan-y;
