@@ -4094,15 +4094,13 @@ const onSiteDomReady = callback => {
         const scheduleIdle = () => {
             clearTimeout(idleTimer);
             idleTimer = 0;
-            if (!isExpanded() || (video.paused && !video.ended) ||
-                window.matchMedia('(hover: none), (pointer: coarse), (max-width: 767.98px)').matches ||
-                (!desktopVideoMode.matches && !isFull())) {
+            if (!isExpanded() || (video.paused && !video.ended)) {
                 stage.classList.remove('is-idle');
                 return;
             }
-            // Keep an already-hidden control layer hidden when playback ends.
+            // Keep the player controls available while paused, then tuck them away after playback settles.
             if (video.ended) return;
-            const remaining = Math.max(0, 3000 - (performance.now() - lastControlActivity));
+            const remaining = Math.max(0, 2000 - (performance.now() - lastControlActivity));
             idleTimer = setTimeout(() => {
                 idleTimer = 0;
                 if (isExpanded() && !video.paused && !video.ended && !scrubbing) stage.classList.add('is-idle');
@@ -4113,12 +4111,6 @@ const onSiteDomReady = callback => {
             clearTimeout(idleTimer);
             stage.classList.remove('is-idle');
             scheduleIdle();
-        };
-        const hideControls = () => {
-            if (!desktopVideoMode.matches || !isExpanded() || video.paused || video.ended) return;
-            clearTimeout(idleTimer);
-            idleTimer = 0;
-            stage.classList.add('is-idle');
         };
         function updateTimeline() {
             const length = Number.isFinite(video.duration) ? video.duration : 0;
@@ -4653,7 +4645,7 @@ const onSiteDomReady = callback => {
         stage.addEventListener('pointerup', endGesture);
         stage.addEventListener('pointercancel', endGesture);
         video.addEventListener('click', () => {
-            if (desktopVideoMode.matches && isExpanded() && !video.paused && !video.ended) hideControls();
+            if (isExpanded() && !video.paused && !video.ended) wake();
         });
         stage.addEventListener('pointerenter', event => {
             if (!desktopVideoMode.matches || event.pointerType !== 'mouse') return;
@@ -4692,12 +4684,14 @@ const onSiteDomReady = callback => {
         });
         for (const event of ['loadedmetadata', 'durationchange', 'timeupdate', 'seeked']) video.addEventListener(event, updateTimeline);
         video.addEventListener('play', () => {
-            if (desktopVideoMode.matches && isExpanded()) lastControlActivity = performance.now();
+            if (isExpanded()) lastControlActivity = performance.now();
             updatePlayback();
         });
         for (const event of ['pause', 'ended']) video.addEventListener(event, updatePlayback);
         for (const event of ['loadeddata', 'playing']) video.addEventListener(event, () => {
-            if (isExpanded()) stage.classList.add('is-ready');
+            if (!isExpanded()) return;
+            stage.classList.add('is-ready');
+            if (event === 'playing') wake();
         });
         video.addEventListener('error', () => {
             if (!isExpanded()) return;

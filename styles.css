@@ -8774,3 +8774,142 @@ html[data-resource-constrained] #partituras .store-edge-light {
 #partituras .product-carousel.is-arrow-navigation .product-carousel-track {
     transition-duration: 300ms;
 }
+
+
+/* Original Video Recording: larger 9:16 previews and balanced product details. */
+@media (min-width: 768px) {
+    #videos .video-product-card {
+        grid-template-columns: minmax(0, min(48%, 29rem)) minmax(0, 1fr);
+    }
+    #videos .video-product-card > .video-preview {
+        max-width: 29rem;
+    }
+    #videos .video-product-card > .video-product-content {
+        justify-content: center;
+        gap: clamp(1.5rem, 3vw, 2.6rem);
+        padding: clamp(2rem, 4vw, 3.75rem) !important;
+    }
+    #videos .video-product-details {
+        display: flex;
+        flex-direction: column;
+        gap: clamp(1.1rem, 2.2vw, 1.8rem);
+    }
+    #videos .video-product-heading {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 1.25rem;
+        margin-bottom: 0 !important;
+    }
+    #videos .video-product-heading > div { min-width: 0; }
+    #videos .video-product-heading h3 {
+        font-size: clamp(1.55rem, 2.6vw, 2.25rem);
+        line-height: 1.25;
+    }
+    #videos .video-product-price {
+        align-items: flex-end;
+        gap: .15rem;
+        white-space: nowrap;
+    }
+    #videos .video-product-price > span {
+        font-size: clamp(1.35rem, 2.1vw, 1.9rem) !important;
+        line-height: 1.2;
+    }
+    #videos .video-product-badges {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: .65rem;
+        margin-bottom: 0 !important;
+    }
+    #videos .video-product-badges span {
+        display: grid;
+        min-height: 2.8rem;
+        place-items: center;
+        padding: .6rem .7rem;
+        text-align: center;
+        line-height: 1.45;
+    }
+    #videos .video-product-description {
+        max-width: 44rem;
+        margin: 0 !important;
+        padding-left: 1rem;
+        border-left: 1px solid rgba(var(--store-accent-rgb), .45);
+    }
+    #videos .video-product-footer { margin-top: .35rem; }
+    #videos .video-product-footer > a {
+        display: flex;
+        min-height: 3.65rem;
+        align-items: center;
+        justify-content: center;
+    }
+}
+
+@media (max-width: 767.98px) {
+    #videos .video-product-track > .video-product-card > .video-preview:not(:fullscreen):not(.is-fullscreen):not(.is-player-fullscreen) {
+        height: auto !important;
+        aspect-ratio: 9 / 16 !important;
+    }
+    #videos .video-preview-poster,
+    #videos .video-preview-player {
+        object-fit: cover !important;
+    }
+    #videos .video-product-card > .video-product-content {
+        justify-content: flex-start;
+        gap: 1.25rem;
+        padding: clamp(1.25rem, 5vw, 1.8rem) !important;
+    }
+    #videos .video-product-details {
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+    }
+    #videos .video-product-heading {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: .75rem;
+        margin-bottom: 0 !important;
+    }
+    #videos .video-product-heading > div { min-width: 0; }
+    #videos .video-product-heading h3 {
+        font-size: clamp(1.15rem, 5.4vw, 1.5rem);
+        line-height: 1.25;
+    }
+    #videos .video-product-price {
+        flex-direction: column;
+        align-items: flex-end;
+        gap: .1rem;
+        white-space: nowrap;
+    }
+    #videos .video-product-price > del { font-size: .78rem !important; }
+    #videos .video-product-price > span {
+        font-size: clamp(1.05rem, 4.6vw, 1.35rem) !important;
+        line-height: 1.2;
+    }
+    #videos .video-product-badges {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: .5rem;
+        margin-bottom: 0 !important;
+    }
+    #videos .video-product-badges span {
+        display: grid;
+        min-height: 2.65rem;
+        place-items: center;
+        padding: .5rem .4rem;
+        font-size: clamp(.46rem, 2.25vw, .56rem) !important;
+        line-height: 1.4;
+        text-align: center;
+    }
+    #videos .video-product-description {
+        margin: 0 !important;
+        line-height: 1.65 !important;
+    }
+    #videos .video-product-footer { margin-top: .15rem; }
+    #videos .video-product-footer > a {
+        display: flex;
+        min-height: 3.35rem;
+        align-items: center;
+        justify-content: center;
+    }
+}
