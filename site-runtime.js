@@ -2258,6 +2258,14 @@ const onSiteDomReady = callback => {
     let resumeMobileOnReturn = false;
     let mobilePlaybackWanted = false;
     let mobileContextWasInterrupted = false;
+    function setMobileAudioSession(type) {
+        if (!mobilePlayer.matches) return;
+        try {
+            const session = navigator.audioSession;
+            if (session && session.type !== type) session.type = type;
+        } catch { /* Older mobile browsers keep their native audio behavior. */ }
+    }
+
     // A browser may pause native media or interrupt Web Audio before it
     // delivers visibilitychange. Keep user intent independently of that
     // transient state, and invalidate any recovery when the user acts.
@@ -2269,6 +2277,7 @@ const onSiteDomReady = callback => {
         if (!remember) {
             resumeMobileOnReturn = false;
             mobilePlaybackWanted = false;
+            setMobileAudioSession('auto');
         }
         if (!active) return;
         ++audioPlayIntent;
@@ -2855,6 +2864,7 @@ const onSiteDomReady = callback => {
 
     function playAudio() {
         if (mobilePlayer.matches) {
+            setMobileAudioSession('playback');
             resumeMobileOnReturn = false;
             mobilePlaybackWanted = true;
         }
@@ -2887,6 +2897,7 @@ const onSiteDomReady = callback => {
             }
             audioPlayIntent++;
             playRequestPending = false;
+            setMobileAudioSession('auto');
             audio.pause();
             updatePlayUi();
         } else playAudio();
@@ -2977,7 +2988,10 @@ const onSiteDomReady = callback => {
         on('ended', () => {
             if (mobilePlayer.matches) mobilePlaybackWanted = false;
             if (index + 1 < TRACKS.length) selectTrack(index + 1, true);
-            else updatePlayUi();
+            else {
+                setMobileAudioSession('auto');
+                updatePlayUi();
+            }
         });
         on('error', () => {
             playRequestPending = false;
@@ -3103,6 +3117,7 @@ const onSiteDomReady = callback => {
         if (mobilePlayer.matches) {
             resumeMobileOnReturn = false;
             mobilePlaybackWanted = false;
+            setMobileAudioSession('auto');
         }
         if (!isOpen) return;
         cancelViewFade();
