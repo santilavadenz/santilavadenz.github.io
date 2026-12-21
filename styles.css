@@ -8923,11 +8923,18 @@ html[data-resource-constrained] #partituras .store-edge-light {
     html.store-android #videos .video-preview:fullscreen,
     html.store-android #videos .video-preview.is-fullscreen,
     html.store-android #videos .video-preview.is-player-fullscreen:popover-open {
-        transition-duration: 240ms !important;
+        background-color: #07070a !important;
+        transition: none !important;
+    }
+    html.store-android #videos .video-preview:fullscreen::backdrop {
+        background: #07070a !important;
     }
     html.store-android #videos .video-preview:fullscreen .video-preview-player,
     html.store-android #videos .video-preview.is-fullscreen .video-preview-player,
     html.store-android #videos .video-preview.is-player-fullscreen:popover-open .video-preview-player {
+        transition-duration: 240ms !important;
+    }
+    html.store-android #videos .video-preview.is-screen-moving .video-preview-player {
         transition-duration: 240ms !important;
     }
 }

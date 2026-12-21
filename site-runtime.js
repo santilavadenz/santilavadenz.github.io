@@ -3987,7 +3987,6 @@ const onSiteDomReady = callback => {
         let androidPlaybackStart = 0;
         let androidAutoHidePending = false;
         let androidPlaybackWaiting = false;
-        let touchControlsGesture = null;
         let screenScroll = null;
         let stablePlayerScroll = null;
         let scrollCaptureTimer = 0;
@@ -3997,6 +3996,9 @@ const onSiteDomReady = callback => {
         let screenMotionPromise = Promise.resolve();
         const desktopVideoMode = window.matchMedia('(min-width: 768px)');
         const androidVideoMode = /Android/i.test(navigator.userAgent);
+        const touchVideoInput = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+            (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        const isAndroidMobileVideoMode = () => androidVideoMode && !desktopVideoMode.matches;
         const prioritizePoster = () => {
             const poster = stage.querySelector('.video-preview-poster');
             if (!poster) return;
@@ -4084,6 +4086,9 @@ const onSiteDomReady = callback => {
         const isExpanded = () => active === player;
         const isNativeVideo = () => Boolean(video.webkitDisplayingFullscreen || video.webkitPresentationMode === 'fullscreen');
         const isFull = () => fullscreenElement() === stage || isNativeVideo() || customFullscreen || stage.classList.contains('is-player-fullscreen');
+        const isVideoSurfaceTarget = target => target instanceof Element &&
+            Boolean(target.closest('.video-preview-media')) &&
+            !target.closest('.video-player-controls, .video-player-exit, .video-preview-trigger, a, button, input');
         function prepareVideoSource() {
             if (videoSourcePrepared || !video.dataset.videoSrc || (active && active !== player)) return;
             if (desktopVideoMode.matches) video.preload = 'metadata';
@@ -4300,15 +4305,25 @@ const onSiteDomReady = callback => {
         function updateScreen() {
             const full = isFull();
             const screenChanged = full !== wasFull;
-            if (screenChanged && nativeFullscreenSession) {
+            const androidNativeTransition = screenChanged && nativeFullscreenSession && isAndroidMobileVideoMode();
+            if (androidNativeTransition) {
+                // Android's Fullscreen API promise is the state boundary. Do not run
+                // the desktop handoff animation here, since it can reveal the page
+                // while the browser is resizing its fullscreen viewport.
+                stage.classList.remove('is-screen-moving', 'is-screen-transitioning');
+                if (!full) releaseCardFlow();
+                screenMotionPromise = Promise.resolve();
+            } else if (screenChanged && nativeFullscreenSession) {
                 stage.classList.add('is-screen-moving');
                 if (full && isNativeVideo()) stage.classList.remove('is-screen-transitioning');
                 else stage.classList.add('is-screen-transitioning');
             }
             stage.classList.toggle('is-fullscreen', full);
             if (screenChanged) {
-                if (nativeFullscreenSession) settleNativeScreen(full);
-                else moveVideoBetweenScreens(full);
+                if (!androidNativeTransition) {
+                    if (nativeFullscreenSession) settleNativeScreen(full);
+                    else moveVideoBetweenScreens(full);
+                }
             }
             wasFull = full;
             if (screenChangeWaiter && full === screenChangeWaiter.target) {
@@ -4333,6 +4348,11 @@ const onSiteDomReady = callback => {
                 } else if (nativeFullscreenSession) {
                     stablePlayerScroll = position;
                     restorePageScroll(position);
+                    if (isAndroidMobileVideoMode()) {
+                        setScrollAnchoring(true);
+                        restorePageScroll(position);
+                        if (screenScroll === position) screenScroll = null;
+                    }
                 } else {
                     stablePlayerScroll = position;
                     restorePageScroll(position);
@@ -4343,6 +4363,10 @@ const onSiteDomReady = callback => {
                         if (screenScroll === position) screenScroll = null;
                     }));
                 }
+            }
+            if (androidNativeTransition && !full) {
+                nativeFullscreenSession = false;
+                setScrollAnchoring(true);
             }
             wake();
         }
@@ -4403,6 +4427,7 @@ const onSiteDomReady = callback => {
         }
         async function changeScreen() {
             if (desktopVideoMode.matches || changingScreen || !isExpanded()) return;
+            const androidNativeFullscreen = isAndroidMobileVideoMode();
             const entering = !isFull();
             if (entering && !screenScroll) {
                 captureScreenScroll();
@@ -4410,9 +4435,14 @@ const onSiteDomReady = callback => {
             changingScreen = true;
             try {
                 if (isFull()) {
-                    const changed = waitForScreenState(false);
-                    await exitScreen();
-                    await changed;
+                    if (androidNativeFullscreen && fullscreenElement() === stage) {
+                        await exitScreen();
+                        updateScreen();
+                    } else {
+                        const changed = waitForScreenState(false);
+                        await exitScreen();
+                        await changed;
+                    }
                 } else {
                     const request = stage.requestFullscreen || stage.webkitRequestFullscreen;
                     const nativeVideoOnly = !(request && document.fullscreenEnabled !== false) && Boolean(video.webkitEnterFullscreen);
@@ -4422,16 +4452,17 @@ const onSiteDomReady = callback => {
                         if (!nativeVideoOnly) stage.classList.add('is-screen-transitioning');
                     }
                     if (request && document.fullscreenEnabled !== false) {
-                        const changed = waitForScreenState(true);
+                        const changed = androidNativeFullscreen ? null : waitForScreenState(true);
                         nativeFullscreenSession = true;
                         try {
                             await request.call(stage);
+                            if (androidNativeFullscreen) updateScreen();
                         } catch (error) {
                             nativeFullscreenSession = false;
                             cancelScreenChangeWaiter();
                             throw error;
                         }
-                        await changed;
+                        if (changed) await changed;
                         if (!isFull()) throw new Error('Fullscreen request did not activate');
                     } else if (video.webkitEnterFullscreen) {
                         nativeFullscreenSession = true;
@@ -4533,7 +4564,6 @@ const onSiteDomReady = callback => {
             clearTimeout(idleTimer);
             androidAutoHidePending = false;
             androidPlaybackWaiting = false;
-            touchControlsGesture = null;
             clearTimeout(scrollCaptureTimer);
             userScrollPending = false;
             cancelAnimationFrame(timelineFrame);
@@ -4568,6 +4598,17 @@ const onSiteDomReady = callback => {
             if (!isExpanded() || closing) return;
             if (isFull() || stage.classList.contains('is-screen-dismissing')) {
                 closing = true;
+                if (isAndroidMobileVideoMode() && fullscreenElement() === stage) {
+                    Promise.resolve(exitScreen())
+                        .catch(() => {})
+                        .then(() => updateScreen())
+                        .finally(() => {
+                            closing = false;
+                            updateScreen();
+                            finishClose(returnFocus);
+                        });
+                    return;
+                }
                 const changed = isFull() ? waitForScreenState(false) : Promise.resolve();
                 Promise.resolve(isFull() ? exitScreen() : undefined)
                     .catch(() => {})
@@ -4658,62 +4699,42 @@ const onSiteDomReady = callback => {
             if (!isExpanded()) return;
             event.stopPropagation();
             const target = event.target;
-            const isTouchSurface = !desktopVideoMode.matches && event.pointerType === 'touch' && target instanceof Element &&
-                !target.closest('.video-player-controls, .video-player-exit');
-            if (isTouchSurface) {
-                touchControlsGesture = {
-                    pointerId: event.pointerId,
-                    x: event.clientX,
-                    y: event.clientY,
-                    wasIdle: stage.classList.contains('is-idle')
-                };
-                try { stage.setPointerCapture(event.pointerId); } catch {}
-            } else touchControlsGesture = null;
+            const isTouchSurface = touchVideoInput && event.pointerType === 'touch' && isVideoSurfaceTarget(target);
             if (desktopVideoMode.matches && target === video && !video.paused && !video.ended) return;
             scrubbing = target === seek;
             if (!isTouchSurface) wake();
         });
         const endGesture = event => {
-            if (!isExpanded()) {
-                touchControlsGesture = null;
-                return;
-            }
+            if (!isExpanded()) return;
             event.stopPropagation();
-            const touch = touchControlsGesture;
-            if (touch && touch.pointerId === event.pointerId) {
-                touchControlsGesture = null;
-                const isTap = event.type === 'pointerup' &&
-                    Math.abs(event.clientX - touch.x) < 14 && Math.abs(event.clientY - touch.y) < 14;
-                if (isTap) {
-                    scrubbing = false;
-                    clearTimeout(idleTimer);
-                    idleTimer = 0;
-                    if (touch.wasIdle) wake();
-                    else hidePlayerControls();
-                    return;
-                }
-                scrubbing = false;
-                return;
-            }
             if (desktopVideoMode.matches && event.target === video && !video.paused && !video.ended) return;
             scrubbing = false;
-            wake();
+            const isTouchSurface = touchVideoInput && event.pointerType === 'touch' && isVideoSurfaceTarget(event.target);
+            if (!isTouchSurface) wake();
         };
         stage.addEventListener('pointerup', endGesture);
         stage.addEventListener('pointercancel', endGesture);
+        stage.addEventListener('click', event => {
+            if (!isExpanded() || !touchVideoInput || event.detail === 0 || !isVideoSurfaceTarget(event.target)) return;
+            if (event.pointerType && event.pointerType !== 'touch') return;
+            event.stopPropagation();
+            if (stage.classList.contains('is-idle')) wake();
+            else hidePlayerControls();
+        });
         stage.addEventListener('pointerenter', event => {
             if (!desktopVideoMode.matches || event.pointerType !== 'mouse') return;
             prepareVideoSource();
             wake();
         }, { passive: true });
         stage.addEventListener('pointermove', event => {
+            if (event.pointerType === 'touch') return;
             const moved = event.clientX !== lastPointerX || event.clientY !== lastPointerY;
             lastPointerX = event.clientX;
             lastPointerY = event.clientY;
             if (moved) wake();
         }, { passive: true });
-        stage.addEventListener('pointerleave', () => {
-            if (!desktopVideoMode.matches) wake();
+        stage.addEventListener('pointerleave', event => {
+            if (!desktopVideoMode.matches && event.pointerType !== 'touch') wake();
         });
         stage.addEventListener('focusin', wake);
         stage.addEventListener('focusout', () => {
