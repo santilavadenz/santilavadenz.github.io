@@ -4658,7 +4658,7 @@ const onSiteDomReady = callback => {
             if (!isExpanded()) return;
             event.stopPropagation();
             const target = event.target;
-            const isTouchSurface = event.pointerType === 'touch' && target instanceof Element &&
+            const isTouchSurface = !desktopVideoMode.matches && event.pointerType === 'touch' && target instanceof Element &&
                 !target.closest('.video-player-controls, .video-player-exit');
             if (isTouchSurface) {
                 touchControlsGesture = {
