@@ -2253,6 +2253,7 @@ const onSiteDomReady = callback => {
     // the original files ahead of time and keep a native fallback for cold
     // tracks, unsupported browsers and data-saving connections.
     const mobilePlayer = window.matchMedia('(max-width: 767px)');
+    if (/iPhone|iPod/.test(navigator.userAgent)) view.classList.add('np-ios-player');
     const mobileBuffers = new Map();
     let mobileContext = null;
     let resumeMobileOnReturn = false;
@@ -3203,8 +3204,33 @@ const onSiteDomReady = callback => {
         openView(event.detail?.trigger || heroTrigger);
     });
     window.addEventListener('santilava:open-player', () => openView(mobileMusicTrigger || heroTrigger));
+    let playerSwipeStart = null;
+    let suppressArtworkTapUntil = 0;
+    const playerSwipeInteractive = 'button, a, input, textarea, select, [role="slider"]';
+    view.addEventListener('pointerdown', (event) => {
+        if (!isOpen || event.pointerType !== 'touch' || event.target.closest(playerSwipeInteractive)) return;
+        playerSwipeStart = { x: event.clientX, y: event.clientY };
+    }, { passive: true });
+    view.addEventListener('pointerup', (event) => {
+        if (!isOpen || event.pointerType !== 'touch' || !playerSwipeStart) return;
+        const start = playerSwipeStart;
+        playerSwipeStart = null;
+        if (event.target.closest(playerSwipeInteractive)) return;
+        const dx = event.clientX - start.x;
+        const dy = event.clientY - start.y;
+        if (Math.abs(dx) < 55 || Math.abs(dx) <= Math.abs(dy) * 1.3) return;
+        suppressArtworkTapUntil = performance.now() + 350;
+        if (TRACKS.length === 1) {
+            audio.currentTime = 0;
+            playAudio();
+        } else {
+            selectTrack(index + (dx < 0 ? 1 : -1), true);
+        }
+    }, { passive: true });
+    view.addEventListener('pointercancel', () => { playerSwipeStart = null; }, { passive: true });
     el.art.addEventListener('click', (e) => {
         if (e.target.closest('.np-art-arrow')) return;
+        if (performance.now() < suppressArtworkTapUntil) return;
         togglePlay();
     });
     el.art.addEventListener('keydown', (e) => {

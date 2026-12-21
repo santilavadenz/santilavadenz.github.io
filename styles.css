@@ -8741,3 +8741,8 @@ html[data-resource-constrained] #partituras .store-edge-light {
 @media (max-width: 767.98px) {
     #np-view .np-art { top: calc(48% - .5rem) !important; }
 }
+
+/* Center the cover between the sticky player header and the lower info on iPhone. */
+@media (max-width: 767.98px), (max-height: 600px) {
+    #np-view.np-ios-player .np-art { top: calc(50% - 3.1rem) !important; }
+}
