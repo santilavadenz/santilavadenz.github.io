@@ -8913,3 +8913,21 @@ html[data-resource-constrained] #partituras .store-edge-light {
         justify-content: center;
     }
 }
+
+
+/* Original Video Recording mobile controls and Android fullscreen timing. */
+@media (max-width: 767.98px) {
+    #videos .video-product-footer a > span[aria-hidden="true"] {
+        display: none !important;
+    }
+    html.store-android #videos .video-preview:fullscreen,
+    html.store-android #videos .video-preview.is-fullscreen,
+    html.store-android #videos .video-preview.is-player-fullscreen:popover-open {
+        transition-duration: 240ms !important;
+    }
+    html.store-android #videos .video-preview:fullscreen .video-preview-player,
+    html.store-android #videos .video-preview.is-fullscreen .video-preview-player,
+    html.store-android #videos .video-preview.is-player-fullscreen:popover-open .video-preview-player {
+        transition-duration: 240ms !important;
+    }
+}

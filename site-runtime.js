@@ -3984,6 +3984,10 @@ const onSiteDomReady = callback => {
         let scrubbing = false;
         let lastPointerX = null;
         let lastPointerY = null;
+        let androidPlaybackStart = 0;
+        let androidAutoHidePending = false;
+        let androidPlaybackWaiting = false;
+        let touchControlsGesture = null;
         let screenScroll = null;
         let stablePlayerScroll = null;
         let scrollCaptureTimer = 0;
@@ -3992,6 +3996,7 @@ const onSiteDomReady = callback => {
         let screenMotion = null;
         let screenMotionPromise = Promise.resolve();
         const desktopVideoMode = window.matchMedia('(min-width: 768px)');
+        const androidVideoMode = /Android/i.test(navigator.userAgent);
         const prioritizePoster = () => {
             const poster = stage.querySelector('.video-preview-poster');
             if (!poster) return;
@@ -4099,12 +4104,25 @@ const onSiteDomReady = callback => {
                 return;
             }
             // Keep the player controls available while paused, then tuck them away after playback settles.
-            if (video.ended) return;
+            if (video.ended || (androidVideoMode && androidAutoHidePending)) return;
             const remaining = Math.max(0, 2000 - (performance.now() - lastControlActivity));
             idleTimer = setTimeout(() => {
                 idleTimer = 0;
-                if (isExpanded() && !video.paused && !video.ended && !scrubbing) stage.classList.add('is-idle');
+                if (isExpanded() && !video.paused && !video.ended && !scrubbing) hidePlayerControls();
             }, remaining);
+        };
+        const checkAndroidControlTimeout = () => {
+            if (!androidVideoMode || !androidAutoHidePending || androidPlaybackWaiting ||
+                !isExpanded() || video.paused || video.ended || video.currentTime - androidPlaybackStart < 2) return;
+            androidAutoHidePending = false;
+            clearTimeout(idleTimer);
+            idleTimer = 0;
+            if (!scrubbing) hidePlayerControls();
+        };
+        const hidePlayerControls = () => {
+            stage.classList.add('is-idle');
+            const focused = document.activeElement;
+            if (focused instanceof HTMLElement && stage.contains(focused)) focused.blur();
         };
         const wake = () => {
             lastControlActivity = performance.now();
@@ -4513,6 +4531,9 @@ const onSiteDomReady = callback => {
             video.pause();
             scrubbing = false;
             clearTimeout(idleTimer);
+            androidAutoHidePending = false;
+            androidPlaybackWaiting = false;
+            touchControlsGesture = null;
             clearTimeout(scrollCaptureTimer);
             userScrollPending = false;
             cancelAnimationFrame(timelineFrame);
@@ -4593,6 +4614,11 @@ const onSiteDomReady = callback => {
         });
         restart.addEventListener('click', () => {
             if (video.readyState > 0) video.currentTime = 0;
+            if (androidVideoMode) {
+                androidPlaybackStart = 0;
+                androidAutoHidePending = true;
+                androidPlaybackWaiting = video.paused;
+            }
             play();
         });
         back.addEventListener('click', () => close());
@@ -4631,22 +4657,50 @@ const onSiteDomReady = callback => {
             lastPointerY = event.clientY;
             if (!isExpanded()) return;
             event.stopPropagation();
-            if (desktopVideoMode.matches && event.target === video && !video.paused && !video.ended) return;
-            scrubbing = event.target === seek;
-            wake();
+            const target = event.target;
+            const isTouchSurface = event.pointerType === 'touch' && target instanceof Element &&
+                !target.closest('.video-player-controls, .video-player-exit');
+            if (isTouchSurface) {
+                touchControlsGesture = {
+                    pointerId: event.pointerId,
+                    x: event.clientX,
+                    y: event.clientY,
+                    wasIdle: stage.classList.contains('is-idle')
+                };
+                try { stage.setPointerCapture(event.pointerId); } catch {}
+            } else touchControlsGesture = null;
+            if (desktopVideoMode.matches && target === video && !video.paused && !video.ended) return;
+            scrubbing = target === seek;
+            if (!isTouchSurface) wake();
         });
         const endGesture = event => {
-            if (!isExpanded()) return;
+            if (!isExpanded()) {
+                touchControlsGesture = null;
+                return;
+            }
             event.stopPropagation();
+            const touch = touchControlsGesture;
+            if (touch && touch.pointerId === event.pointerId) {
+                touchControlsGesture = null;
+                const isTap = event.type === 'pointerup' &&
+                    Math.abs(event.clientX - touch.x) < 14 && Math.abs(event.clientY - touch.y) < 14;
+                if (isTap) {
+                    scrubbing = false;
+                    clearTimeout(idleTimer);
+                    idleTimer = 0;
+                    if (touch.wasIdle) wake();
+                    else hidePlayerControls();
+                    return;
+                }
+                scrubbing = false;
+                return;
+            }
             if (desktopVideoMode.matches && event.target === video && !video.paused && !video.ended) return;
             scrubbing = false;
             wake();
         };
         stage.addEventListener('pointerup', endGesture);
         stage.addEventListener('pointercancel', endGesture);
-        video.addEventListener('click', () => {
-            if (isExpanded() && !video.paused && !video.ended) wake();
-        });
         stage.addEventListener('pointerenter', event => {
             if (!desktopVideoMode.matches || event.pointerType !== 'mouse') return;
             prepareVideoSource();
@@ -4663,7 +4717,7 @@ const onSiteDomReady = callback => {
         });
         stage.addEventListener('focusin', wake);
         stage.addEventListener('focusout', () => {
-            if (!desktopVideoMode.matches) wake();
+            if (!stage.classList.contains('is-idle') && !desktopVideoMode.matches) wake();
         });
         stage.addEventListener('keydown', event => {
             if (!isExpanded()) return;
@@ -4685,14 +4739,28 @@ const onSiteDomReady = callback => {
         for (const event of ['loadedmetadata', 'durationchange', 'timeupdate', 'seeked']) video.addEventListener(event, updateTimeline);
         video.addEventListener('play', () => {
             if (isExpanded()) lastControlActivity = performance.now();
+            if (androidVideoMode) {
+                androidPlaybackStart = video.currentTime;
+                androidAutoHidePending = true;
+                androidPlaybackWaiting = true;
+            }
             updatePlayback();
         });
         for (const event of ['pause', 'ended']) video.addEventListener(event, updatePlayback);
         for (const event of ['loadeddata', 'playing']) video.addEventListener(event, () => {
             if (!isExpanded()) return;
             stage.classList.add('is-ready');
-            if (event === 'playing') wake();
+            if (event === 'playing') {
+                if (androidVideoMode) {
+                    androidPlaybackStart = video.currentTime;
+                    androidAutoHidePending = true;
+                    androidPlaybackWaiting = false;
+                }
+                wake();
+            }
         });
+        video.addEventListener('timeupdate', checkAndroidControlTimeout);
+        video.addEventListener('seeked', checkAndroidControlTimeout);
         video.addEventListener('error', () => {
             if (!isExpanded()) return;
             if (!originalAttempted && video.dataset.videoOriginal && video.error?.code === 4) {
