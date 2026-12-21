@@ -8746,3 +8746,23 @@ html[data-resource-constrained] #partituras .store-edge-light {
 @media (max-width: 767.98px), (max-height: 600px) {
     #np-view.np-ios-player .np-art { top: calc(50% - 3.1rem) !important; }
 }
+
+/* Keep Android's switch transition on stable compositor layers. */
+@media (max-width: 767.98px) and (pointer: coarse) and (hover: none) {
+    html.store-android #partituras .store-accordion-panel.is-section-switch {
+        -webkit-backface-visibility: hidden;
+        backface-visibility: hidden;
+        will-change: opacity !important;
+    }
+    html.store-android #partituras .store-accordion-panel.is-section-switch.is-entering .store-category-heading,
+    html.store-android #partituras .store-accordion-panel.is-section-switch.is-entering .product-carousel-slide:not([aria-hidden="true"]),
+    html.store-android #partituras .store-accordion-panel.is-section-switch.is-closing .store-category-heading,
+    html.store-android #partituras .store-accordion-panel.is-section-switch.is-closing .product-carousel-slide:not([aria-hidden="true"]) {
+        -webkit-backface-visibility: hidden;
+        backface-visibility: hidden;
+        will-change: opacity, transform, filter;
+    }
+    html.store-android #partituras .product-carousel {
+        touch-action: pan-y;
+    }
+}

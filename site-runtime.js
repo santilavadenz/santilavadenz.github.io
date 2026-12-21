@@ -3284,6 +3284,8 @@ const onSiteDomReady = callback => {
     const panels = categoryButtons.map(button => document.getElementById(button.getAttribute('aria-controls'))).filter(Boolean);
     const storeSection = document.getElementById('partituras');
     const mobileStoreMode = window.matchMedia('(max-width: 767.98px)');
+    const androidStore = /Android/i.test(navigator.userAgent);
+    if (androidStore) document.documentElement.classList.add('store-android');
 
     const panelMotions = new WeakMap();
     let desiredPanel = panels.find(panel => !panel.hidden && panel.classList.contains('is-expanded')) || null;
@@ -3575,17 +3577,33 @@ const onSiteDomReady = callback => {
 
         let startX = 0;
         let startY = 0;
+        let activePointerId = null;
+        const interactiveSelector = 'a, button, input, textarea, select, [role="slider"]';
         carousel.addEventListener('pointerdown', event => {
             if (!mobileMode.matches || event.pointerType !== 'touch') return;
+            if (androidStore) {
+                if (activePointerId !== null || event.target.closest(interactiveSelector)) return;
+                activePointerId = event.pointerId;
+            }
             startX = event.clientX;
             startY = event.clientY;
         }, { passive: true });
         carousel.addEventListener('pointerup', event => {
             if (!mobileMode.matches || event.pointerType !== 'touch') return;
+            if (androidStore) {
+                if (activePointerId !== event.pointerId) return;
+                activePointerId = null;
+                if (event.target.closest(interactiveSelector)) return;
+            }
             const dx = event.clientX - startX;
             const dy = event.clientY - startY;
             if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.25) move(dx < 0 ? 1 : -1);
         }, { passive: true });
+        if (androidStore) {
+            carousel.addEventListener('pointercancel', event => {
+                if (activePointerId === event.pointerId) activePointerId = null;
+            }, { passive: true });
+        }
         updateCarousel();
     });
 })();
